@@ -494,6 +494,17 @@ def _get_csrf_token(session: requests.Session, page_url: str) -> Optional[str]:
         return None
 
 
+def _book_on_shelf(session: requests.Session, shelf_id: int, book_id: int) -> bool:
+    """Check of een boek al op een boekenplank staat (via de plankpagina)."""
+    try:
+        resp = session.get(f"{CALIBREWEB_URL}/shelf/{shelf_id}", timeout=10)
+        if resp.status_code != 200:
+            return False
+        return re.search(rf'/book/{int(book_id)}(?!\d)', resp.text) is not None
+    except requests.RequestException:
+        return False
+
+
 def add_book_to_shelf(shelf_name: str, book_id: int) -> bool:
     """
     Voeg een boek toe aan een boekenplank in Calibre-Web.
@@ -519,6 +530,12 @@ def add_book_to_shelf(shelf_name: str, book_id: int) -> bool:
         resp = session.post(url, headers=headers, data=data, timeout=10, allow_redirects=True)
 
         if resp.status_code in (200, 204, 302):
+            return True
+
+        # Calibre-Web weigert (HTTP 400) een boek dat al op de plank staat.
+        # Het doel is dan al bereikt, dus dat telt als gelukt.
+        if _book_on_shelf(session, shelf_id, book_id):
+            print(f"      ✓ Boek {book_id} stond al op plank '{shelf_name}'")
             return True
 
         print(f"      ✗ Plank toevoegen mislukt: status={resp.status_code}")
