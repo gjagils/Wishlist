@@ -92,15 +92,15 @@
 
         <!-- Add Item Form -->
         <div class="add-card">
-            <h2 class="section-title">Wishlist toevoegen</h2>
+            <h2 class="section-title">Boek aanvragen</h2>
             <form id="add-form" class="add-form-inner">
                 <div class="form-group">
                     <label for="author">AUTEUR</label>
-                    <input type="text" id="author" placeholder="bijv. Donna Tartt" required>
+                    <input type="text" id="author" placeholder="bijv. Donna Tartt" autocomplete="off" required>
                 </div>
                 <div class="form-group">
                     <label for="title">TITEL</label>
-                    <input type="text" id="title" placeholder="bijv. The Secret History" required>
+                    <input type="text" id="title" placeholder="bijv. The Secret History" autocomplete="off" required>
                 </div>
                 <div class="form-group" id="shelf-group" style="display:none">
                     <label for="shelf">PLANK</label>
@@ -118,19 +118,12 @@
                     <button type="submit" class="btn-add">Add to Wishlist</button>
                 </div>
             </form>
+            <!-- Magazijn: treffers verschijnen terwijl je typt; aanvragen zet het boek direct in de bibliotheek -->
+            <div id="magazijn-box" style="display:none">
+                <p class="magazijn-intro" id="magazijn-intro"></p>
+                <div id="magazijn-results" class="magazijn-results"></div>
+            </div>
             <div id="add-message" class="toast-message"></div>
-        </div>
-
-        <!-- Magazijn: boeken uit boekenpakketten die op aanvraag in de bibliotheek komen -->
-        <div class="add-card" id="magazijn-card" style="display:none">
-            <h2 class="section-title">Zoeken in het magazijn</h2>
-            <p class="magazijn-intro" id="magazijn-intro"></p>
-            <form id="magazijn-form" class="magazijn-form">
-                <input type="search" id="magazijn-query" placeholder="Zoek op titel of auteur" autocomplete="off">
-                <button type="submit" class="btn-add">Zoeken</button>
-            </form>
-            <div id="magazijn-results" class="magazijn-results"></div>
-            <div id="magazijn-message" class="toast-message"></div>
         </div>
 
         <!-- Settings Panel -->
