@@ -44,30 +44,25 @@ BOEKENPAKKET_SEEN_KEY = "boekenpakket_seen"
 
 def candidate_matches(author: str, title: str, candidate_title: str) -> bool:
     """
-    Check of candidate title match is met author en title.
+    Check of een Spotweb-post bij de gevraagde auteur en titel hoort.
 
     Logica:
-    - Minimaal 1 author token moet voorkomen in candidate
-    - Voor titel:
-        - Als titel >= 3 tokens: minimaal 2 titel tokens moeten matchen
-        - Anders: minimaal 1 titel token moet matchen
+    - Minimaal 1 woord van de auteur moet in de post staan
+    - Alle woorden van de titel moeten in de post staan; bij een titel van
+      vier of meer woorden mag er één ontbreken (tikfout, ondertitel)
+
+    Eén gedeeld woord is niet genoeg: 'laatste adem' hoort niet bij
+    'De Laatste Steen' van dezelfde auteur.
     """
     author_tokens = _tokens(author)
-    title_tokens = _tokens(title)
+    title_tokens = list(dict.fromkeys(_tokens(title)))
     candidate_tokens = set(_tokens(candidate_title))
 
-    # Check author
-    author_ok = any(a in candidate_tokens for a in author_tokens)
-    if not author_ok:
+    if not title_tokens or not any(a in candidate_tokens for a in author_tokens):
         return False
 
-    # Check title
-    if len(title_tokens) >= 3:
-        title_ok = sum(1 for t in title_tokens if t in candidate_tokens) >= 2
-    else:
-        title_ok = any(t in candidate_tokens for t in title_tokens)
-
-    return author_ok and title_ok
+    missing = sum(1 for t in title_tokens if t not in candidate_tokens)
+    return missing <= (1 if len(title_tokens) >= 4 else 0)
 
 
 # Waarden die Calibre-Web toont als er geen auteur is ingevuld
