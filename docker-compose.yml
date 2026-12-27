@@ -11,6 +11,10 @@ services:
 
     volumes:
       - /volume1/docker/wishlist/data:/data
+      # Magazijn: boekenpakketten uit SABnzbd (alleen lezen) en de importmap van Calibre.
+      # Beide mappen moeten op de NAS bestaan, anders start de container niet.
+      - /volume1/Downloads/magazijn:/magazijn:ro
+      - /volume1/homes/gjagils/boeken/importmap:/import
 
     environment:
       # === VERPLICHT ===
@@ -24,6 +28,10 @@ services:
       - SPOTWEB_CAT=${SPOTWEB_CAT:-7020}
       - BOEKENPAKKET_QUERY=${BOEKENPAKKET_QUERY-boekenpakket}
       - BOEKENPAKKET_SAB_CATEGORY=${BOEKENPAKKET_SAB_CATEGORY:-${SAB_CATEGORY:-books}}
+      # Magazijn: zet BOEKENPAKKET_SAB_CATEGORY op een SABnzbd-categorie die in
+      # /volume1/Downloads/magazijn uitkomt, dan gaan pakketten niet meer naar Calibre
+      - MAGAZIJN_DIR=${MAGAZIJN_DIR-/magazijn}
+      - CALIBRE_IMPORT_DIR=${CALIBRE_IMPORT_DIR-/import}
       - WEB_USERNAME=${WEB_USERNAME:-admin}
       - SECRET_KEY=${SECRET_KEY:-change-me}
       - INTERVAL_SECONDS=${INTERVAL_SECONDS:-900}

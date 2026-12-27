@@ -121,6 +121,18 @@
             <div id="add-message" class="toast-message"></div>
         </div>
 
+        <!-- Magazijn: boeken uit boekenpakketten die op aanvraag in de bibliotheek komen -->
+        <div class="add-card" id="magazijn-card" style="display:none">
+            <h2 class="section-title">Zoeken in het magazijn</h2>
+            <p class="magazijn-intro" id="magazijn-intro"></p>
+            <form id="magazijn-form" class="magazijn-form">
+                <input type="search" id="magazijn-query" placeholder="Zoek op titel of auteur" autocomplete="off">
+                <button type="submit" class="btn-add">Zoeken</button>
+            </form>
+            <div id="magazijn-results" class="magazijn-results"></div>
+            <div id="magazijn-message" class="toast-message"></div>
+        </div>
+
         <!-- Settings Panel -->
         <div id="settings-panel" class="settings-card" style="display:none">
             <h2 class="section-title">Instellingen</h2>

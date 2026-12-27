@@ -10,6 +10,7 @@ document.addEventListener('DOMContentLoaded', () => {
     loadLogs();
     loadShelves();
     loadSettings();
+    loadMagazijn();
     setupEventListeners();
 
     setInterval(() => {
@@ -99,6 +100,10 @@ async function loadUsersForAdmin() {
 // ===== EVENT LISTENERS =====
 function setupEventListeners() {
     document.getElementById('add-form').addEventListener('submit', handleAddItem);
+    document.getElementById('magazijn-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        searchMagazijn();
+    });
 
     document.querySelectorAll('.filter-tab').forEach(btn => {
         btn.addEventListener('click', (e) => {
@@ -218,6 +223,96 @@ async function handleAddItem(e) {
             showMessage(messageEl, data.error || 'Toevoegen mislukt', 'error');
         }
     } catch (error) {
+        showMessage(messageEl, 'Netwerkfout: ' + error.message, 'error');
+    }
+}
+
+// ===== MAGAZIJN =====
+async function loadMagazijn() {
+    try {
+        const response = await fetch('/api/magazijn');
+        if (!response.ok) return;
+        const data = await response.json();
+        if (!data.enabled) return;
+
+        const aantal = data.total === 1 ? '1 boek' : `${data.total} boeken`;
+        document.getElementById('magazijn-intro').textContent =
+            `Hier liggen ${aantal} die nog niet in de bibliotheek staan. Vraag er een aan en het komt op je plank.`;
+        document.getElementById('magazijn-card').style.display = '';
+    } catch (error) {
+        console.error('Error loading magazijn:', error);
+    }
+}
+
+async function searchMagazijn() {
+    const query = document.getElementById('magazijn-query').value.trim();
+    const resultsEl = document.getElementById('magazijn-results');
+    const messageEl = document.getElementById('magazijn-message');
+
+    if (query.length < 2) {
+        showMessage(messageEl, 'Vul minstens twee tekens in', 'error');
+        return;
+    }
+
+    try {
+        const response = await fetch('/api/magazijn?q=' + encodeURIComponent(query));
+        if (!response.ok) throw new Error('Zoeken mislukt');
+        const data = await response.json();
+
+        if (data.results.length === 0) {
+            resultsEl.innerHTML = '<p class="magazijn-empty">Niets gevonden in het magazijn. Zet het boek op je wishlist, dan zoeken we verder.</p>';
+            return;
+        }
+
+        resultsEl.innerHTML = data.results.map(book => `
+            <div class="magazijn-row">
+                <div class="magazijn-book">
+                    <strong>${escapeHtml(book.title)}</strong>
+                    <span>${escapeHtml(book.author || 'Onbekende auteur')}</span>
+                </div>
+                <button type="button" class="card-btn" data-magazijn-id="${book.id}">Aanvragen</button>
+            </div>`).join('');
+
+        resultsEl.querySelectorAll('button[data-magazijn-id]').forEach(btn => {
+            btn.addEventListener('click', () => requestFromMagazijn(btn));
+        });
+    } catch (error) {
+        showMessage(messageEl, 'Zoeken mislukt: ' + error.message, 'error');
+    }
+}
+
+async function requestFromMagazijn(btn) {
+    const messageEl = document.getElementById('magazijn-message');
+    const body = { magazijn_id: parseInt(btn.dataset.magazijnId) };
+
+    // Zelfde plank en gebruiker als in het formulier 'Wishlist toevoegen'
+    const shelfSelect = document.getElementById('shelf');
+    if (shelfSelect && shelfSelect.value) body.shelf_name = shelfSelect.value;
+    const onbehalfSelect = document.getElementById('onbehalf');
+    if (onbehalfSelect && onbehalfSelect.value) body.on_behalf_of = parseInt(onbehalfSelect.value);
+
+    btn.disabled = true;
+    try {
+        const response = await fetch('/api/wishlist', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            credentials: 'include'
+        });
+        const data = await response.json();
+
+        if (response.ok) {
+            btn.textContent = 'Aangevraagd';
+            const shelfMsg = body.shelf_name ? ` \u2192 ${body.shelf_name}` : '';
+            showMessage(messageEl, `"${data.item.title}" is aangevraagd${shelfMsg}`, 'success');
+            loadWishlist();
+            loadLogs();
+        } else {
+            btn.disabled = false;
+            showMessage(messageEl, data.error || 'Aanvragen mislukt', 'error');
+        }
+    } catch (error) {
+        btn.disabled = false;
         showMessage(messageEl, 'Netwerkfout: ' + error.message, 'error');
     }
 }

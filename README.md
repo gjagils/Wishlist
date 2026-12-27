@@ -214,6 +214,8 @@ Klik op "Verwijder" bij een item.
 | `BOEKENPAKKET_QUERY` | boekenpakket | Nieuwe Spotweb-posts met deze term in de titel worden in z'n geheel gedownload (bestaande posts bij de eerste run worden overgeslagen). Leeg = uit |
 | `BOEKENPAKKET_SAB_CATEGORY` | `SAB_CATEGORY` | SABnzbd categorie voor boekenpakketten |
 | `BOEKENPAKKET_CALIBRE_DELAY` | 3600 | Seconden na een nieuw pakket waarna pending items tegen Calibre-Web worden gecheckt |
+| `MAGAZIJN_DIR` | - | Map waar SABnzbd de boekenpakketten neerzet. Samen met `CALIBRE_IMPORT_DIR` zet dit het magazijn aan: pakketten worden geïndexeerd en een boek gaat pas naar Calibre als iemand erom vraagt |
+| `CALIBRE_IMPORT_DIR` | - | Importmap van Calibre (auto-add). Hier komt een aangevraagd boek uit het magazijn terecht |
 | `WEB_USERNAME` | admin | Web UI gebruikersnaam |
 | `WEB_PASSWORD` | wishlist | Web UI wachtwoord |
 | `EMAIL_ADDRESS` | - | Gmail adres (optioneel) |

@@ -135,6 +135,28 @@ def init_db() -> None:
             conn.execute("ALTER TABLE wishlist ADD COLUMN calibre_book_id INTEGER")
             print("Database migratie: calibre_book_id kolom toegevoegd")
 
+        # Magazijn: index van epubs uit boekenpakketten die (nog) niet in Calibre staan
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS magazijn (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                path TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                author TEXT NOT NULL DEFAULT '',
+                pakket TEXT NOT NULL DEFAULT '',
+                size INTEGER NOT NULL DEFAULT 0,
+                mtime REAL NOT NULL DEFAULT 0,
+                search_text TEXT NOT NULL DEFAULT '',
+                added_date TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        # Migratie: magazijn_id (aanvraag voor precies dit bestand uit het magazijn)
+        try:
+            conn.execute("SELECT magazijn_id FROM wishlist LIMIT 1")
+        except sqlite3.OperationalError:
+            conn.execute("ALTER TABLE wishlist ADD COLUMN magazijn_id INTEGER")
+            print("Database migratie: magazijn_id kolom toegevoegd")
+
         # Seed admin user als users tabel leeg is
         admin_username = os.environ.get('WEB_USERNAME', 'admin')
         existing_admin = conn.execute(
@@ -653,3 +675,65 @@ if __name__ == "__main__":
     # Test database
     init_db()
     print("Database test OK")
+
+
+# ===== MAGAZIJN =====
+
+def magazijn_files() -> Dict[str, Dict[str, Any]]:
+    """Alle geïndexeerde bestanden: {pad: {'id', 'size', 'mtime'}}."""
+    with get_db() as conn:
+        rows = conn.execute("SELECT id, path, size, mtime FROM magazijn").fetchall()
+        return {row["path"]: dict(row) for row in rows}
+
+
+def magazijn_upsert(path: str, title: str, author: str, pakket: str,
+                    size: int, mtime: float, search_text: str) -> None:
+    """Voeg een bestand toe aan de index, of werk het bij als het pad al bestaat."""
+    with get_db() as conn:
+        conn.execute(
+            """INSERT INTO magazijn (path, title, author, pakket, size, mtime, search_text)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(path) DO UPDATE SET
+                   title = excluded.title, author = excluded.author, pakket = excluded.pakket,
+                   size = excluded.size, mtime = excluded.mtime, search_text = excluded.search_text""",
+            (path, title, author, pakket, size, mtime, search_text)
+        )
+
+
+def magazijn_delete(ids: List[int]) -> None:
+    """Verwijder bestanden uit de index (het bestand zelf blijft ongemoeid)."""
+    with get_db() as conn:
+        conn.executemany("DELETE FROM magazijn WHERE id = ?", [(i,) for i in ids])
+
+
+def magazijn_get(entry_id: int) -> Optional[Dict[str, Any]]:
+    """Haal één bestand uit de index op."""
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM magazijn WHERE id = ?", (entry_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def magazijn_count() -> int:
+    """Aantal boeken in het magazijn."""
+    with get_db() as conn:
+        return conn.execute("SELECT COUNT(*) FROM magazijn").fetchone()[0]
+
+
+def magazijn_search(words: List[str], limit: int = 50) -> List[Dict[str, Any]]:
+    """Zoek bestanden waarvan de zoektekst alle woorden bevat (nieuwste eerst)."""
+    if not words:
+        return []
+    like = " AND ".join("search_text LIKE ? ESCAPE '\\'" for _ in words)
+    params = ["%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for w in words]
+    with get_db() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM magazijn WHERE {like} ORDER BY added_date DESC, id DESC LIMIT ?",
+            params + [limit]
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+
+def set_magazijn_id(item_id: int, entry_id: Optional[int]) -> None:
+    """Koppel (of ontkoppel met None) een magazijnbestand aan een wishlist item."""
+    with get_db() as conn:
+        conn.execute("UPDATE wishlist SET magazijn_id = ? WHERE id = ?", (entry_id, item_id))
