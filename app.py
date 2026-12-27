@@ -404,9 +404,8 @@ def api_add_wishlist():
         if not user['allowed_shelves'] or shelf_name not in user['allowed_shelves']:
             return jsonify({'error': 'Je hebt geen toegang tot deze boekenplank'}), 403
 
-    # Gewone user zonder planken mag geen items toevoegen
-    if user['role'] != 'admin' and not user['allowed_shelves']:
-        return jsonify({'error': 'Je hebt nog geen boekenplank toegewezen gekregen. Vraag de beheerder.'}), 403
+    # Een gebruiker zonder eigen plank mag ook wensen indienen: het boek komt
+    # dan in de bibliotheek, zonder dat het op een plank wordt gezet.
 
     try:
         item_id = db.add_wishlist_item(
@@ -1407,9 +1406,10 @@ def api_get_shelves():
         all_shelves = calibreweb.fetch_shelves()
 
         user = get_current_user()
-        if user['role'] != 'admin' and user['allowed_shelves']:
-            # Filter planken voor gewone users
-            shelves = [s for s in all_shelves if s['name'] in user['allowed_shelves']]
+        if user['role'] != 'admin':
+            # Gewone users zien alleen hun toegewezen planken (zonder toewijzing: geen)
+            allowed = user['allowed_shelves'] or []
+            shelves = [s for s in all_shelves if s['name'] in allowed]
         else:
             shelves = all_shelves
 
