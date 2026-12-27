@@ -100,9 +100,11 @@ async function loadUsersForAdmin() {
 // ===== EVENT LISTENERS =====
 function setupEventListeners() {
     document.getElementById('add-form').addEventListener('submit', handleAddItem);
-    document.getElementById('magazijn-form').addEventListener('submit', (e) => {
-        e.preventDefault();
-        searchMagazijn();
+    ['author', 'title'].forEach(id => {
+        document.getElementById(id).addEventListener('input', () => {
+            clearTimeout(magazijnTimer);
+            magazijnTimer = setTimeout(searchMagazijn, 300);
+        });
     });
 
     document.querySelectorAll('.filter-tab').forEach(btn => {
@@ -217,6 +219,7 @@ async function handleAddItem(e) {
             const shelfMsg = shelfName ? ` \u2192 ${shelfName}` : '';
             showMessage(messageEl, `${author} - "${title}" toegevoegd!${shelfMsg}`, 'success');
             document.getElementById('add-form').reset();
+            searchMagazijn();
             loadWishlist();
             loadLogs();
         } else {
@@ -228,6 +231,12 @@ async function handleAddItem(e) {
 }
 
 // ===== MAGAZIJN =====
+// Eén formulier: terwijl je auteur of titel typt verschijnen de boeken die al in het
+// magazijn liggen. Kies er een, of voeg de wens gewoon toe (dan zoekt de worker verder).
+let magazijnEnabled = false;
+let magazijnTimer = null;
+let magazijnSeq = 0;
+
 async function loadMagazijn() {
     try {
         const response = await fetch('/api/magazijn');
@@ -235,22 +244,27 @@ async function loadMagazijn() {
         const data = await response.json();
         if (!data.enabled || !data.total) return;
 
-        const aantal = data.total === 1 ? '1 boek' : `${data.total} boeken`;
-        document.getElementById('magazijn-intro').textContent =
-            `Hier liggen ${aantal} die nog niet in de bibliotheek staan. Vraag er een aan en het komt in de bibliotheek, op je plank als je die hebt.`;
-        document.getElementById('magazijn-card').style.display = '';
+        magazijnEnabled = true;
+        const aantal = data.total === 1 ? 'ligt 1 boek' : `liggen ${data.total} boeken`;
+        document.getElementById('magazijn-intro').dataset.standaard =
+            `In het magazijn ${aantal}. Typ een auteur of titel: wat er ligt verschijnt hier en staat na aanvragen direct in de bibliotheek.`;
+        document.getElementById('magazijn-intro').textContent = document.getElementById('magazijn-intro').dataset.standaard;
+        document.getElementById('magazijn-box').style.display = '';
     } catch (error) {
         console.error('Error loading magazijn:', error);
     }
 }
 
 async function searchMagazijn() {
-    const query = document.getElementById('magazijn-query').value.trim();
+    if (!magazijnEnabled) return;
+    const introEl = document.getElementById('magazijn-intro');
     const resultsEl = document.getElementById('magazijn-results');
-    const messageEl = document.getElementById('magazijn-message');
+    const query = (document.getElementById('author').value + ' ' + document.getElementById('title').value).trim();
+    const seq = ++magazijnSeq;
 
     if (query.length < 2) {
-        showMessage(messageEl, 'Vul minstens twee tekens in', 'error');
+        resultsEl.innerHTML = '';
+        introEl.textContent = introEl.dataset.standaard;
         return;
     }
 
@@ -258,12 +272,17 @@ async function searchMagazijn() {
         const response = await fetch('/api/magazijn?q=' + encodeURIComponent(query));
         if (!response.ok) throw new Error('Zoeken mislukt');
         const data = await response.json();
+        if (seq !== magazijnSeq) return;  // er is intussen verder getypt
 
         if (data.results.length === 0) {
-            resultsEl.innerHTML = '<p class="magazijn-empty">Niets gevonden in het magazijn. Zet het boek op je wishlist, dan zoeken we verder.</p>';
+            resultsEl.innerHTML = '';
+            introEl.textContent = 'Niet in het magazijn. Voeg het boek toe, dan zoeken we verder.';
             return;
         }
 
+        introEl.textContent = data.results.length === 1
+            ? 'Dit boek ligt in het magazijn:'
+            : `Deze ${data.results.length} boeken liggen in het magazijn:`;
         resultsEl.innerHTML = data.results.map(book => `
             <div class="magazijn-row">
                 <div class="magazijn-book">
@@ -277,15 +296,15 @@ async function searchMagazijn() {
             btn.addEventListener('click', () => requestFromMagazijn(btn));
         });
     } catch (error) {
-        showMessage(messageEl, 'Zoeken mislukt: ' + error.message, 'error');
+        console.error('Error searching magazijn:', error);
     }
 }
 
 async function requestFromMagazijn(btn) {
-    const messageEl = document.getElementById('magazijn-message');
+    const messageEl = document.getElementById('add-message');
     const body = { magazijn_id: parseInt(btn.dataset.magazijnId) };
 
-    // Zelfde plank en gebruiker als in het formulier 'Wishlist toevoegen'
+    // Plank en gebruiker uit hetzelfde formulier
     const shelfSelect = document.getElementById('shelf');
     if (shelfSelect && shelfSelect.value) body.shelf_name = shelfSelect.value;
     const onbehalfSelect = document.getElementById('onbehalf');

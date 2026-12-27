@@ -1057,20 +1057,8 @@ body {
 .custom-cover-file { cursor: pointer; }
 
 /* ===== Magazijn ===== */
-.magazijn-intro { color: var(--neutral-500); font-size: 0.9rem; margin: 0 0 12px; }
-.magazijn-form { display: flex; gap: 12px; flex-wrap: wrap; }
-.magazijn-form input {
-    flex: 1 1 220px;
-    padding: 10px 14px;
-    border: 1.5px solid var(--neutral-200);
-    border-radius: var(--radius-sm);
-    font-family: var(--font-body);
-    font-size: 0.9rem;
-    color: var(--neutral-900);
-    background: var(--white);
-}
-.magazijn-form input:focus { outline: none; border-color: var(--primary); }
-.magazijn-results { margin-top: 12px; }
+.magazijn-intro { color: var(--neutral-500); font-size: 0.9rem; margin: 16px 0 0; }
+.magazijn-results { margin-top: 8px; max-height: 320px; overflow-y: auto; }
 .magazijn-row {
     display: flex;
     align-items: center;
