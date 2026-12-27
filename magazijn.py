@@ -71,6 +71,8 @@ def parse_filename(filename: str) -> Tuple[str, str]:
     Returns: (titel, auteur); zonder ' - ' is de hele naam de titel.
     """
     stem = os.path.splitext(filename)[0].replace("_", " ").strip()
+    # Een export uit Calibre heet '<nummer> - Auteur - Titel': het nummer is geen auteur
+    stem = re.sub(r"^\d+ - (?=.* - )", "", stem)
     if " - " in stem:
         author, title = stem.split(" - ", 1)
         return title.strip(), author.strip()
@@ -84,7 +86,7 @@ def _describe(full_path: str) -> Tuple[str, str]:
     if not title:
         title = name_title
     if norm(author) in GENERIC_AUTHORS:
-        author = name_author
+        author = "" if norm(name_author) in GENERIC_AUTHORS else name_author
     return title, author
 
 
