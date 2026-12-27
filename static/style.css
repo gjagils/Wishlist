@@ -1055,3 +1055,31 @@ body {
     font-size: 0.85rem;
 }
 .custom-cover-file { cursor: pointer; }
+
+/* ===== Magazijn ===== */
+.magazijn-intro { color: var(--neutral-500); font-size: 0.9rem; margin: 0 0 12px; }
+.magazijn-form { display: flex; gap: 12px; flex-wrap: wrap; }
+.magazijn-form input {
+    flex: 1 1 220px;
+    padding: 10px 14px;
+    border: 1.5px solid var(--neutral-200);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-body);
+    font-size: 0.9rem;
+    color: var(--neutral-900);
+    background: var(--white);
+}
+.magazijn-form input:focus { outline: none; border-color: var(--primary); }
+.magazijn-results { margin-top: 12px; }
+.magazijn-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-top: 1px solid var(--neutral-100);
+}
+.magazijn-book { display: flex; flex-direction: column; min-width: 0; }
+.magazijn-book strong, .magazijn-book span { overflow-wrap: anywhere; }
+.magazijn-book span { color: var(--neutral-500); font-size: 0.85rem; }
+.magazijn-empty { color: var(--neutral-500); font-size: 0.9rem; margin: 0; }

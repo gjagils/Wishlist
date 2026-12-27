@@ -6,17 +6,17 @@ Leest pending items uit database, zoekt in Spotweb, en voegt toe aan SABnzbd.
 import os
 import json
 import time
-import re
-import unicodedata
 import requests
 from datetime import datetime
 from urllib.parse import urlencode
 from lxml import etree
-from typing import List, Optional, Set
+from typing import List, Optional
 
 import database as db
 import calibreweb
 import email_sender
+import magazijn
+from textmatch import norm as _norm, tokens as _tokens
 
 # Config via environment
 SPOTWEB_BASE_URL = os.environ["SPOTWEB_BASE_URL"].rstrip("/")
@@ -37,32 +37,6 @@ BOEKENPAKKET_SAB_CATEGORY = os.environ.get("BOEKENPAKKET_SAB_CATEGORY") or SAB_C
 # Na een nieuw pakket: zo lang wachten en dan pending items tegen Calibre-Web checken
 BOEKENPAKKET_CALIBRE_DELAY = int(os.environ.get("BOEKENPAKKET_CALIBRE_DELAY", "3600"))  # 1 uur
 BOEKENPAKKET_SEEN_KEY = "boekenpakket_seen"
-
-# Stopwoorden voor matching
-STOPWORDS: Set[str] = {
-    "de", "het", "een", "van", "en", "der", "den", "te", "in", "op", "voor", "met", "aan", "bij", "uit",
-    "the", "a", "an", "of", "and", "to", "in", "on", "for", "with",
-}
-
-
-# Letters die NFKD niet opsplitst in basisletter + accent
-LETTER_FOLD = str.maketrans({"ø": "o", "æ": "ae", "œ": "oe", "ß": "ss", "ł": "l", "đ": "d", "ð": "d", "þ": "th"})
-
-
-def _norm(s: str) -> str:
-    """Normaliseer string voor matching (Grøndahl en Gröndahl matchen Grondahl)."""
-    s = (s or "").lower().translate(LETTER_FOLD)
-    s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
-    s = s.replace("–", "-").replace("—", "-")
-    s = re.sub(r"[^a-z0-9\s-]", " ", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s
-
-
-def _tokens(s: str) -> List[str]:
-    """Maak tokens van string (zonder stopwords)."""
-    parts = _norm(s).replace("-", " ").split()
-    return [w for w in parts if w and w not in STOPWORDS and len(w) > 1]
 
 
 def candidate_matches(author: str, title: str, candidate_title: str) -> bool:
@@ -322,11 +296,80 @@ def check_boekenpakketten() -> int:
     return queued
 
 
+def deliver_from_magazijn(item: dict) -> bool:
+    """
+    Lever het boek uit het magazijn aan Calibre als het daar ligt.
+
+    Een aanvraag voor een specifiek magazijnbestand (magazijn_id) krijgt precies
+    dat bestand; anders wordt op auteur en titel gezocht. Daarna loopt het item
+    het gewone traject af: 'found' tot Calibre-Web het boek heeft geïmporteerd.
+
+    Returns: True als het boek is afgeleverd.
+    """
+    if not magazijn.is_configured():
+        return False
+
+    item_id = item['id']
+    entry = None
+    if item.get('magazijn_id'):
+        entry = db.magazijn_get(item['magazijn_id'])
+    if not entry or not magazijn.full_path(entry):
+        entry = magazijn.find_match(item['author'], item['title'])
+    if not entry:
+        return False
+
+    if not magazijn.deliver(entry):
+        db.add_log(item_id, "warning",
+                   f"Gevonden in het magazijn, maar kopiëren naar Calibre mislukt: {entry['path']}")
+        return False
+
+    if calibreweb.is_configured():
+        db.update_wishlist_status(item_id, "found")
+        db.add_log(item_id, "info",
+                   f"✓ Uit het magazijn gehaald ({entry['path']}), wachten op Calibre-Web import")
+    else:
+        db.update_wishlist_status(item_id, "done")
+        db.add_log(item_id, "info", f"✓ Uit het magazijn gehaald ({entry['path']})")
+
+    try:
+        email_sender.notify_item_found(item)
+    except Exception as e:
+        db.add_log(item_id, "warning", f"E-mail notificatie mislukt: {e}")
+
+    return True
+
+
+def scan_magazijn() -> None:
+    """
+    Werk de index van het magazijn bij (nieuwe boekenpakketten, verdwenen bestanden).
+
+    Zijn er boeken bijgekomen, dan worden de openstaande wensen er meteen
+    tegenaan gehouden, zodat die niet op de volgende zoekronde wachten.
+    """
+    if not magazijn.is_configured():
+        return
+    try:
+        result = magazijn.scan()
+    except Exception as e:
+        db.add_log(None, "warning", f"Magazijn indexeren mislukt: {e}")
+        return
+
+    if result["added"] or result["removed"]:
+        db.add_log(None, "info",
+                   f"Magazijn bijgewerkt: {result['added']} erbij, {result['removed']} eraf, "
+                   f"{result['total']} boeken totaal")
+
+    if result["added"]:
+        for item in db.get_wishlist_items(status='pending'):
+            deliver_from_magazijn(item)
+
+
 def process_item(item: dict) -> None:
     """
     Verwerk een enkel wishlist item.
 
-    Zoekt in Spotweb en voegt toe aan SABnzbd indien gevonden.
+    Kijkt eerst in het magazijn; ligt het boek daar niet, dan wordt in Spotweb
+    gezocht en het resultaat aan SABnzbd toegevoegd.
     """
     item_id = item['id']
     author = item['author']
@@ -336,6 +379,9 @@ def process_item(item: dict) -> None:
     db.update_wishlist_status(item_id, "searching")
 
     try:
+        if deliver_from_magazijn(item):
+            return
+
         nzb_url = spotweb_search(author, title)
 
         if not nzb_url:
@@ -613,6 +659,8 @@ def worker_loop() -> None:
     while True:
         try:
             now = time.time()
+
+            scan_magazijn()
 
             # Dagelijkse check: bestaan pending items al in Calibre-Web?
             if now >= next_calibre_check:

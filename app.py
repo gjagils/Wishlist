@@ -257,6 +257,35 @@ def api_me():
     })
 
 
+# ===== API: MAGAZIJN =====
+
+@app.route('/api/magazijn', methods=['GET'])
+@requires_auth
+def api_magazijn_search():
+    """
+    Zoek in het magazijn (boeken uit boekenpakketten die nog niet in de
+    bibliotheek staan). Zonder zoekterm: alleen of het magazijn aan staat en
+    hoeveel boeken er liggen. Het bestandspad gaat niet naar de client.
+    """
+    import magazijn
+    if not magazijn.is_configured():
+        return jsonify({'enabled': False, 'total': 0, 'results': []})
+
+    query = request.args.get('q', '').strip()
+    results = magazijn.search(query, limit=50) if len(query) >= 2 else []
+
+    return jsonify({
+        'enabled': True,
+        'total': db.magazijn_count(),
+        'results': [{
+            'id': r['id'],
+            'title': r['title'],
+            'author': r['author'],
+            'pakket': r['pakket'],
+        } for r in results],
+    })
+
+
 # ===== API: WISHLIST =====
 
 @app.route('/api/wishlist', methods=['GET'])
@@ -331,8 +360,21 @@ def api_add_wishlist():
     if not data:
         return jsonify({'error': 'Geen data ontvangen'}), 400
 
-    author = data.get('author', '').strip()
-    title = data.get('title', '').strip()
+    author = (data.get('author') or '').strip()
+    title = (data.get('title') or '').strip()
+
+    # Aanvraag uit het magazijn: titel en auteur komen uit de index, niet van de client
+    magazijn_entry = None
+    if data.get('magazijn_id') is not None:
+        import magazijn
+        try:
+            magazijn_entry = db.magazijn_get(int(data['magazijn_id'])) if magazijn.is_configured() else None
+        except (TypeError, ValueError):
+            magazijn_entry = None
+        if not magazijn_entry:
+            return jsonify({'error': 'Dit boek staat niet (meer) in het magazijn'}), 404
+        title = magazijn_entry['title'].strip()
+        author = magazijn_entry['author'].strip() or 'Onbekend'
 
     if not author or not title:
         return jsonify({'error': 'Auteur en titel zijn verplicht'}), 400
@@ -349,6 +391,13 @@ def api_add_wishlist():
             # Als admin geen plank kiest, gebruik de eerste plank van de target user
             if not shelf_name and target_user.get('allowed_shelves'):
                 shelf_name = target_user['allowed_shelves'][0]
+
+    # Aanvraag uit het magazijn zonder gekozen plank: de eerste plank van de
+    # gebruiker voor wie het boek is, zodat het ook echt op een plank komt
+    if magazijn_entry and not shelf_name:
+        target = db.get_user_by_id(target_user_id)
+        if target and target.get('allowed_shelves'):
+            shelf_name = target['allowed_shelves'][0]
 
     # Valideer plank-toegang voor gewone users
     if user['role'] != 'admin' and shelf_name:
@@ -367,6 +416,10 @@ def api_add_wishlist():
             shelf_name=shelf_name,
             user_id=target_user_id
         )
+
+        if magazijn_entry:
+            db.set_magazijn_id(item_id, magazijn_entry['id'])
+            db.add_log(item_id, 'info', f"Aangevraagd uit het magazijn: {magazijn_entry['path']}")
 
         item = db.get_wishlist_item(item_id)
 
