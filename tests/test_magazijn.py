@@ -88,6 +88,14 @@ class MagazijnTest(unittest.TestCase):
 
         self.assertEqual(self.magazijn.scan()["total"], 0)
 
+    def test_scan_slaat_werkmappen_van_sabnzbd_over(self):
+        self.add("Week 50/goed.epub", "Goed", "A Auteur")
+        self.add("_UNPACK_Week 51/half.epub", "Half", "B Auteur")
+        self.add("_FAILED_Week 52/stuk.epub", "Stuk", "C Auteur")
+        self.add("@eaDir/x.epub", "Systeem", "D Auteur")
+
+        self.assertEqual(self.magazijn.scan()["total"], 1)
+
     def test_find_match_is_streng(self):
         self.add("p/a.epub", "Finale", "Michael Berg")
         self.add("p/b.epub", "De grote finale van het seizoen", "Michael Berg")

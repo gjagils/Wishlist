@@ -29,6 +29,10 @@ MIN_AGE_SECONDS = 60
 DC = "{http://purl.org/dc/elements/1.1/}"
 CONTAINER_NS = {"c": "urn:oasis:names:tc:opendocument:xmlns:container"}
 
+# Mappen die niet bij het magazijn horen: werkmappen van SABnzbd (nog aan het
+# uitpakken, of mislukt) en systeemmappen van Synology
+SKIP_DIR_PREFIXES = ("_UNPACK_", "_FAILED_", "@", "#", ".")
+
 # Waarden die in epub-metadata staan als de auteur niet is ingevuld
 GENERIC_AUTHORS = {"", "unknown", "onbekend", "unknown author", "anoniem", "diversen"}
 
@@ -98,7 +102,8 @@ def scan() -> Dict[str, int]:
     added = 0
     now = time.time()
 
-    for root, _dirs, files in os.walk(MAGAZIJN_DIR):
+    for root, dirs, files in os.walk(MAGAZIJN_DIR):
+        dirs[:] = [d for d in dirs if not d.startswith(SKIP_DIR_PREFIXES)]
         for name in files:
             if not name.lower().endswith(".epub") or name.startswith("."):
                 continue

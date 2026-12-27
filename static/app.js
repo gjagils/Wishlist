@@ -233,11 +233,11 @@ async function loadMagazijn() {
         const response = await fetch('/api/magazijn');
         if (!response.ok) return;
         const data = await response.json();
-        if (!data.enabled) return;
+        if (!data.enabled || !data.total) return;
 
         const aantal = data.total === 1 ? '1 boek' : `${data.total} boeken`;
         document.getElementById('magazijn-intro').textContent =
-            `Hier liggen ${aantal} die nog niet in de bibliotheek staan. Vraag er een aan en het komt op je plank.`;
+            `Hier liggen ${aantal} die nog niet in de bibliotheek staan. Vraag er een aan en het komt in de bibliotheek, op je plank als je die hebt.`;
         document.getElementById('magazijn-card').style.display = '';
     } catch (error) {
         console.error('Error loading magazijn:', error);
@@ -303,7 +303,7 @@ async function requestFromMagazijn(btn) {
 
         if (response.ok) {
             btn.textContent = 'Aangevraagd';
-            const shelfMsg = body.shelf_name ? ` \u2192 ${body.shelf_name}` : '';
+            const shelfMsg = data.item.shelf_name ? ` \u2192 ${data.item.shelf_name}` : '';
             showMessage(messageEl, `"${data.item.title}" is aangevraagd${shelfMsg}`, 'success');
             loadWishlist();
             loadLogs();

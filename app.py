@@ -392,6 +392,13 @@ def api_add_wishlist():
             if not shelf_name and target_user.get('allowed_shelves'):
                 shelf_name = target_user['allowed_shelves'][0]
 
+    # Aanvraag uit het magazijn zonder gekozen plank: de eerste plank van de
+    # gebruiker voor wie het boek is, zodat het ook echt op een plank komt
+    if magazijn_entry and not shelf_name:
+        target = db.get_user_by_id(target_user_id)
+        if target and target.get('allowed_shelves'):
+            shelf_name = target['allowed_shelves'][0]
+
     # Valideer plank-toegang voor gewone users
     if user['role'] != 'admin' and shelf_name:
         if not user['allowed_shelves'] or shelf_name not in user['allowed_shelves']:
