@@ -26,6 +26,7 @@ services:
       # === OPTIONEEL ===
       - SAB_CATEGORY=${SAB_CATEGORY:-books}
       - SPOTWEB_CAT=${SPOTWEB_CAT:-7020}
+      - SPOTWEB_TIMEOUT=${SPOTWEB_TIMEOUT:-120}
       - BOEKENPAKKET_QUERY=${BOEKENPAKKET_QUERY-boekenpakket}
       - BOEKENPAKKET_SAB_CATEGORY=${BOEKENPAKKET_SAB_CATEGORY:-${SAB_CATEGORY:-books}}
       # Magazijn: zet BOEKENPAKKET_SAB_CATEGORY op een SABnzbd-categorie die in
