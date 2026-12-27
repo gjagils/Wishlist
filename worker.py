@@ -28,6 +28,9 @@ INTERVAL_SECONDS = int(os.environ.get("INTERVAL_SECONDS", "900"))  # 15 min
 IMPORT_CHECK_SECONDS = int(os.environ.get("IMPORT_CHECK_SECONDS", "120"))  # 2 min
 IMPORT_TIMEOUT_HOURS = float(os.environ.get("IMPORT_TIMEOUT_HOURS", "6"))
 SPOTWEB_CAT = os.environ.get("SPOTWEB_CAT", "7020")  # Ebook
+# Spotweb doet soms tientallen seconden over een zoekvraag; te krap afkappen
+# betekent dat een ronde (12 uur) wordt overgeslagen.
+SPOTWEB_TIMEOUT = int(os.environ.get("SPOTWEB_TIMEOUT", "120"))
 SAB_CATEGORY = os.environ.get("SAB_CATEGORY", "books")
 
 # Boekenpakketten: nieuwe Spotweb-posts met deze zoekterm in de titel worden
@@ -147,7 +150,7 @@ def spotweb_search(author: str, title: str) -> Optional[str]:
         url = f"{SPOTWEB_BASE_URL}/api?{urlencode(params)}"
 
         try:
-            r = requests.get(url, timeout=30)
+            r = requests.get(url, timeout=SPOTWEB_TIMEOUT)
             r.raise_for_status()
 
             root = etree.fromstring(r.content, parser)
@@ -228,7 +231,7 @@ def spotweb_releases(query: str, limit: int = 50) -> List[dict]:
         "cat": SPOTWEB_CAT,
         "limit": str(limit),
     }
-    r = requests.get(f"{SPOTWEB_BASE_URL}/api?{urlencode(params)}", timeout=30)
+    r = requests.get(f"{SPOTWEB_BASE_URL}/api?{urlencode(params)}", timeout=SPOTWEB_TIMEOUT)
     r.raise_for_status()
 
     root = etree.fromstring(r.content, etree.XMLParser(recover=True))
