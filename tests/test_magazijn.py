@@ -127,6 +127,19 @@ class MagazijnTest(unittest.TestCase):
             {"path": os.path.join("..", "geheim.epub"), "title": "Geheim", "author": "X"}))
         self.assertEqual(os.listdir(self.inbox), [])
 
+    def test_bestandsnaam_uit_calibre_export(self):
+        pf = self.magazijn.parse_filename
+        self.assertEqual(pf("1456 - Onbekend - Chimaera.epub"), ("Chimaera", "Onbekend"))
+        self.assertEqual(pf("10000 - Laura Scott - Kerstgeheim - Thriller.epub"), ("Kerstgeheim - Thriller", "Laura Scott"))
+        self.assertEqual(pf("1984 - George Orwell.epub"), ("George Orwell", "1984"))
+        self.assertEqual(pf("Tim Krabbé - De Grot.epub"), ("De Grot", "Tim Krabbé"))
+
+    def test_onbekende_auteur_wordt_geen_nummer(self):
+        self.add("Uit Calibre/1456 - Onbekend - Chimaera.epub", "Chimaera", "Onbekend")
+        self.magazijn.scan()
+        entry = self.magazijn.search("chimaera")[0]
+        self.assertEqual((entry["title"], entry["author"]), ("Chimaera", ""))
+
     def test_uit_zonder_instellingen(self):
         os.environ["MAGAZIJN_DIR"] = ""
         self.magazijn = importlib.reload(self.magazijn)
