@@ -870,6 +870,36 @@ body {
     color: var(--neutral-700);
 }
 
+/* ===== Boek uit een gedeelde post ===== */
+.share-box { margin-top: 20px; padding-top: 4px; border-top: 1px solid var(--neutral-100); }
+.share-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+.share-row input[type="url"] {
+    flex: 1 1 240px;
+    min-width: 0;
+    padding: 10px 14px;
+    border: 1.5px solid var(--neutral-200);
+    border-radius: var(--radius-sm);
+    font-family: var(--font-body);
+    font-size: 0.9rem;
+}
+.share-row input[type="url"]:focus { outline: none; border-color: var(--primary); }
+.share-file { cursor: pointer; }
+.share-book { display: flex; align-items: flex-start; gap: 12px; cursor: pointer; flex: 1; min-width: 0; }
+.share-book input { margin-top: 4px; width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--primary); }
+.share-note { color: var(--neutral-500); font-size: 0.8rem; white-space: nowrap; }
+.share-actions { display: flex; gap: 10px; margin-top: 14px; }
+.share-actions .btn-modal-cancel { margin-left: 0; }
+
+.token-buttons { display: flex; gap: 8px; flex-shrink: 0; margin-left: 16px; }
+.token-reveal { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
+.token-reveal code {
+    padding: 8px 10px;
+    background: var(--neutral-50);
+    border-radius: var(--radius-sm);
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+}
+
 /* Clickable book card */
 .book-card {
     cursor: pointer;

@@ -41,6 +41,13 @@ async function loadCurrentUser() {
             if (logsCard) logsCard.style.display = '';
             loadUsersForAdmin();
             loadMailCheckStatus();
+            const navSettings = document.getElementById('nav-settings');
+            if (navSettings) navSettings.style.display = '';
+            document.getElementById('token-row').style.display = '';
+            loadToken();
+        }
+        if (currentUser.share_enabled) {
+            document.getElementById('share-box').style.display = '';
         }
     } catch (error) {
         console.error('Error loading user:', error);
@@ -229,6 +236,141 @@ async function handleAddItem(e) {
         showMessage(messageEl, 'Netwerkfout: ' + error.message, 'error');
     }
 }
+
+// ===== BOEK UIT EEN GEDEELDE POST =====
+// Plak de link van een Instagram-post of kies een screenshot: de server geeft de
+// herkende boeken terug, je vinkt aan welke je wilt en pas dan worden ze toegevoegd.
+let shareBooks = [];
+
+function setShareStatus(text) {
+    const el = document.getElementById('share-status');
+    el.textContent = text || '';
+    el.style.display = text ? '' : 'none';
+}
+
+function resetShare() {
+    shareBooks = [];
+    document.getElementById('share-results').innerHTML = '';
+    document.getElementById('share-actions').style.display = 'none';
+    setShareStatus('');
+}
+
+// Verklein een foto in de browser: sneller te versturen en altijd een formaat dat de server leest
+function shrinkImage(file, maxSide = 1600) {
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        const url = URL.createObjectURL(file);
+        img.onload = () => {
+            const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+            canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Afbeelding kon niet gelezen worden')),
+                'image/jpeg', 0.85);
+        };
+        img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Afbeelding kon niet gelezen worden')); };
+        img.src = url;
+    });
+}
+
+async function recognizeShare(body, headers) {
+    const submit = document.getElementById('share-submit');
+    resetShare();
+    setShareStatus('Bezig met herkennen… dit duurt een paar seconden.');
+    submit.disabled = true;
+    try {
+        const response = await fetch('/api/wishlist/from-share', {
+            method: 'POST', headers, body, credentials: 'include'
+        });
+        const data = await response.json();
+        if (!response.ok) { setShareStatus(data.message || data.error || 'Herkennen mislukt'); return; }
+        renderShareBooks(data);
+    } catch (error) {
+        setShareStatus('Netwerkfout: ' + error.message);
+    } finally {
+        submit.disabled = false;
+    }
+}
+
+function renderShareBooks(data) {
+    shareBooks = data.books || [];
+    setShareStatus(data.message);
+    const resultsEl = document.getElementById('share-results');
+    resultsEl.innerHTML = shareBooks.map((book, i) => `
+        <div class="magazijn-row">
+            <label class="share-book">
+                <input type="checkbox" data-share-index="${i}" ${book.on_wishlist ? 'disabled' : 'checked'}>
+                <span class="magazijn-book">
+                    <strong>${escapeHtml(book.title)}</strong>
+                    <span>${escapeHtml(book.author)}</span>
+                </span>
+            </label>
+            <span class="share-note">${book.on_wishlist ? 'Staat al op de wishlist'
+                : book.in_magazijn ? 'Ligt in het magazijn' : ''}</span>
+        </div>`).join('');
+    const selectable = shareBooks.some(book => !book.on_wishlist);
+    document.getElementById('share-actions').style.display = selectable ? '' : 'none';
+}
+
+async function addShareBooks() {
+    const chosen = [...document.querySelectorAll('#share-results input:checked')]
+        .map(box => shareBooks[parseInt(box.dataset.shareIndex)])
+        .map(book => ({ author: book.author, title: book.title }));
+    const messageEl = document.getElementById('add-message');
+    if (chosen.length === 0) { showMessage(messageEl, 'Vink minstens één boek aan', 'error'); return; }
+
+    const body = { books: chosen };
+    const shelfName = document.getElementById('shelf').value;
+    if (shelfName) body.shelf_name = shelfName;
+
+    const button = document.getElementById('share-add');
+    button.disabled = true;
+    try {
+        const response = await fetch('/api/wishlist/from-share', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            credentials: 'include'
+        });
+        const data = await response.json();
+        showMessage(messageEl, data.message || data.error || 'Toevoegen mislukt', response.ok ? 'success' : 'error');
+        if (response.ok) {
+            resetShare();
+            document.getElementById('share-url').value = '';
+            loadWishlist();
+            loadLogs();
+        }
+    } catch (error) {
+        showMessage(messageEl, 'Netwerkfout: ' + error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('share-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const url = document.getElementById('share-url').value.trim();
+        if (!url) { setShareStatus('Plak eerst de link van de post.'); return; }
+        recognizeShare(JSON.stringify({ url }), { 'Content-Type': 'application/json' });
+    });
+    document.getElementById('share-file').addEventListener('change', async (e) => {
+        const file = e.target.files[0];
+        e.target.value = '';
+        if (!file) return;
+        try {
+            const form = new FormData();
+            form.append('image', await shrinkImage(file), 'screenshot.jpg');
+            recognizeShare(form, {});
+        } catch (error) {
+            setShareStatus(error.message);
+        }
+    });
+    document.getElementById('share-add').addEventListener('click', addShareBooks);
+    document.getElementById('share-cancel').addEventListener('click', resetShare);
+});
 
 // ===== MAGAZIJN =====
 // Eén formulier: terwijl je auteur of titel typt verschijnen de boeken die al in het
@@ -456,9 +598,68 @@ async function deleteAllFound() {
 }
 
 // ===== SETTINGS =====
-function toggleSettings() {
+function toggleSettings(show) {
     const panel = document.getElementById('settings-panel');
-    panel.style.display = panel.style.display === 'none' ? '' : 'none';
+    panel.style.display = (show === true || panel.style.display === 'none') ? '' : 'none';
+}
+
+// Persoonlijk token voor de iOS-Opdracht (alleen beheerder)
+async function loadToken() {
+    try {
+        const response = await fetch('/api/me/token');
+        if (!response.ok) return;
+        showTokenState(await response.json());
+    } catch (error) {
+        console.error('Error loading token:', error);
+    }
+}
+
+function showTokenState(state) {
+    const status = document.getElementById('token-status');
+    status.textContent = state.has_token
+        ? `Er is een token, gemaakt op ${formatDate(state.created)}. Kwijt? Maak een nieuw token; het oude vervalt dan.`
+        : 'Hiermee zet de Opdracht op je iPhone een boek uit Instagram op je wishlist.';
+    document.getElementById('token-create').textContent = state.has_token ? 'Nieuw token' : 'Token maken';
+    document.getElementById('token-revoke').style.display = state.has_token ? '' : 'none';
+}
+
+async function createToken() {
+    const hasToken = document.getElementById('token-revoke').style.display !== 'none';
+    if (hasToken && !confirm('Een nieuw token maken? Het oude token werkt daarna niet meer.')) return;
+    try {
+        const response = await fetch('/api/me/token', { method: 'POST', credentials: 'include' });
+        const data = await response.json();
+        if (!response.ok) { alert(data.error || 'Token maken mislukt'); return; }
+        showTokenState({ has_token: true, created: new Date().toISOString() });
+        document.getElementById('token-value').textContent = data.token;
+        document.getElementById('token-reveal').style.display = '';
+        document.getElementById('token-status').textContent =
+            'Kopieer het token nu en zet het in de Opdracht. Het wordt hierna niet meer getoond.';
+    } catch (error) {
+        alert('Netwerkfout: ' + error.message);
+    }
+}
+
+async function revokeToken() {
+    if (!confirm('Token intrekken? De Opdracht werkt dan niet meer tot je een nieuw token maakt.')) return;
+    try {
+        const response = await fetch('/api/me/token', { method: 'DELETE', credentials: 'include' });
+        if (!response.ok) { alert('Intrekken mislukt'); return; }
+        document.getElementById('token-reveal').style.display = 'none';
+        showTokenState({ has_token: false });
+    } catch (error) {
+        alert('Netwerkfout: ' + error.message);
+    }
+}
+
+async function copyToken() {
+    const token = document.getElementById('token-value').textContent;
+    try {
+        await navigator.clipboard.writeText(token);
+        document.getElementById('token-status').textContent = 'Token gekopieerd.';
+    } catch (error) {
+        alert('Kopiëren lukte niet; selecteer het token en kopieer het zelf.');
+    }
 }
 
 async function loadSettings() {

@@ -6,6 +6,7 @@ Een webgebaseerde wishlist manager die automatisch boeken/ebooks zoekt in Spotwe
 
 - 🌐 **Web Interface** - Beheer je wishlist via een moderne webinterface
 - 📧 **Email Integratie** - Voeg items toe via Gmail
+- 📱 **Instagram** - Deel een post naar een iOS-Opdracht en zet de boeken erin op je wishlist
 - 🗄️ **Database** - SQLite database voor betere tracking en status management
 - 📊 **Status Tracking** - Zie de status van elk item (pending, searching, found, failed)
 - 📝 **Activity Logs** - Volg alle activiteit in real-time
@@ -178,6 +179,83 @@ Jonasson - "Het eiland"
 
 De email monitor checkt elke 5 minuten je mailbox en voegt nieuwe items automatisch toe!
 
+## 📱 Boek uit Instagram op de wishlist
+
+Zie je op Instagram een boek dat je wilt lezen, dan zet je het vanuit Instagram zelf op de wishlist: deel de post naar de Opdracht "Naar wishlist", vink aan welke boeken je wilt, klaar. Wishlist leest de post uit (bijschrift en beelden, bij een carrousel alle dia's) en laat een Claude-model bepalen welke boeken erin staan.
+
+Dit is alleen voor de beheerder en werkt pas als `ANTHROPIC_API_KEY` is ingesteld.
+
+**Wat er wel en niet gelezen kan worden**
+
+- Een foto of carrousel: het bijschrift en alle beelden. Dit werkt het best.
+- Een reel: alleen het bijschrift en het omslagbeeld. De video zelf geeft Instagram niet vrij. Staat het boek alleen in de video, dan meldt Wishlist dat er niets herkend is; maak dan een screenshot op het moment dat het boek in beeld is en deel die (zie "Screenshot delen").
+- Een post van een privé-account is niet uit te lezen; ook daar helpt een screenshot.
+
+### Stap 1: token maken
+
+1. Open Wishlist als beheerder en ga naar **Instellingen** (in de zijbalk, op de telefoon het tandwiel).
+2. Tik bij **Token voor de Opdracht** op **Token maken**.
+3. Kopieer het token. Het wordt één keer getoond; kwijt is opnieuw maken, het oude vervalt dan.
+
+### Stap 2: de Opdracht "Naar wishlist" maken
+
+Open de app **Opdrachten** op de iPhone, tik op **+** en geef de opdracht de naam `Naar wishlist`. Voeg daarna deze acties toe, in deze volgorde:
+
+1. **Invoer instellen.** Tik onderaan op de **(i)** en zet **Toon in deelblad** aan. Tik bovenaan in de opdracht op "Ontvang **Alles**" en laat alleen **URL's** en **Tekst** aangevinkt (Instagram geeft de link soms als tekst door; Wishlist haalt de link er zelf uit). Kies bij "Als er geen invoer is": **Stop en reageer**.
+2. **Haal inhoud van URL op.**
+   - URL: `https://wishlist.gerdjan.nl/api/wishlist/from-share`
+   - Tik op het pijltje om de opties te tonen. Methode: **POST**.
+   - Koppen: voeg er een toe met sleutel `Authorization` en waarde `Bearer ` gevolgd door je token (met een spatie na `Bearer`).
+   - Aanvraagtekst: **Formulier**. Voeg een veld van het type **Tekst** toe met sleutel `url` en als waarde de variabele **Opdrachtinvoer**.
+3. **Haal woordenboekwaarde op.** Haal **Waarde** voor sleutel `labels` uit **Inhoud van URL**.
+4. **Als.** Voorwaarde: **Woordenboekwaarde** *heeft een waarde*. Binnen het Als-blok:
+   1. **Kies uit lijst**: kies uit **Woordenboekwaarde**, met **Selecteer meerdere** aan en als vraag `Welke boeken?`.
+   2. **Combineer tekst**: combineer **Gekozen onderdeel** met **Nieuwe regels**.
+   3. **Haal inhoud van URL op**: dezelfde URL, methode en kop als bij actie 2, maar nu met een formulierveld `chosen` (Tekst) met als waarde **Gecombineerde tekst**.
+   4. **Haal woordenboekwaarde op**: sleutel `message` uit de **Inhoud van URL** van de vorige actie.
+   5. **Toon melding**: **Woordenboekwaarde**.
+5. **Anders** (in hetzelfde Als-blok):
+   1. **Haal woordenboekwaarde op**: sleutel `message` uit de **Inhoud van URL** van actie 2.
+   2. **Toon melding**: **Woordenboekwaarde**. Hier komt bijvoorbeeld "Geen boek herkend…" of "Staat al op de wishlist…" te staan.
+
+### Stap 3: gebruiken
+
+1. Tik in Instagram bij een post of reel op het **deel-icoon** (het papieren vliegtuigje).
+2. Tik in de onderste rij op **Delen naar…** (soms achter **Meer**). Het deelblad van iOS opent.
+3. Kies **Naar wishlist**. De eerste keer vraagt iOS of de opdracht verbinding mag maken met wishlist.gerdjan.nl: kies **Sta altijd toe**.
+4. Na een paar seconden zie je de herkende boeken. Vink aan welke je wilt en tik op **Gereed**.
+5. De melding zegt wat er is toegevoegd. Het zoeken start direct; ligt een boek al in het magazijn, dan wordt het daaruit geleverd.
+
+Tip: zet de opdracht vooraan in het deelblad via **Bewerk acties…** onderaan het deelblad.
+
+### Screenshot delen
+
+Voor een reel waarin het boek alleen in de video te zien is. Maak een tweede opdracht, `Screenshot naar wishlist`, precies zoals hierboven met twee verschillen:
+
+- Bij actie 1: ontvang alleen **Afbeeldingen**.
+- Zet vóór actie 2 de actie **Converteer afbeelding** (naar **JPEG**), en geef het formulierveld in actie 2 het type **Bestand**, sleutel `image`, waarde **Geconverteerde afbeelding**.
+
+Maak de screenshot, tik op het voorbeeld linksonder, tik op het deel-icoon en kies **Screenshot naar wishlist**.
+
+### Zonder Opdracht
+
+Op de Wishlist-pagina staat onder "Boek aanvragen" hetzelfde: plak de link van de post of kies een screenshot, vink de boeken aan en tik op **Toevoegen**.
+
+### Het endpoint
+
+`POST /api/wishlist/from-share`, met de kop `Authorization: Bearer <token>` (of een ingelogde beheerder).
+
+| Veld | Betekenis |
+|------|-----------|
+| `url` | Tekst met de link van een Instagram-post of -reel |
+| `image` | Screenshot als bestand (JPEG, PNG, WebP of GIF), in plaats van `url` |
+| `chosen` | Tweede aanroep: de gekozen regels uit `labels`, één per regel. Deze boeken worden toegevoegd |
+| `books` | Tweede aanroep als JSON: lijst van `{"author": …, "title": …}` |
+| `confirm` | `1` = direct toevoegen, maar alleen als er precies één nieuw boek is herkend |
+| `shelf_name` | Plank; zonder dit veld komt een boek via het token op je eerste eigen plank |
+
+De eerste aanroep voegt niets toe. Het antwoord bevat `books` (per boek `author`, `title`, `label`, `on_wishlist` en `in_magazijn`), `labels` (de boeken die nog niet op de wishlist staan, als "Auteur - Titel"), `added`, `skipped` en een `message` om te tonen. Er geldt een grens van 30 herkenningen per uur.
+
 ## 🌐 Web Interface Gebruik
 
 ### Items Toevoegen
@@ -218,6 +296,8 @@ Klik op "Verwijder" bij een item.
 | `CALIBRE_IMPORT_DIR` | - | Importmap van Calibre (auto-add). Hier komt een aangevraagd boek uit het magazijn terecht |
 | `WEB_USERNAME` | admin | Web UI gebruikersnaam |
 | `WEB_PASSWORD` | wishlist | Web UI wachtwoord |
+| `ANTHROPIC_API_KEY` | - | Sleutel van de Claude API. Nodig voor boeken herkennen uit een Instagram-post of screenshot (zonder sleutel staat dat uit) en voor de spellingcorrectie van e-mailaanvragen |
+| `BOEKHERKENNING_MODEL` | claude-haiku-5-5 | Claude-model dat de boeken herkent |
 | `EMAIL_ADDRESS` | - | Gmail adres (optioneel) |
 | `EMAIL_PASSWORD` | - | Gmail app password (optioneel) |
 | `EMAIL_ALLOWED_SENDERS` | - | Whitelist van senders (optioneel) |

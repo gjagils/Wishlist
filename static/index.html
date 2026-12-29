@@ -39,6 +39,10 @@
 
         <div class="sidebar-footer">
             <div class="sidebar-user" id="sidebar-user"></div>
+            <a href="#settings-panel" class="nav-item" id="nav-settings" style="display:none" onclick="toggleSettings(true)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+                Instellingen
+            </a>
             <a href="/logout" class="nav-item nav-logout">
                 <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 3a1 1 0 00-1 1v12a1 1 0 001 1h12a1 1 0 001-1V4a1 1 0 00-1-1H3zm7.707 3.293a1 1 0 010 1.414L9.414 9H17a1 1 0 110 2H9.414l1.293 1.293a1 1 0 01-1.414 1.414l-3-3a1 1 0 010-1.414l3-3a1 1 0 011.414 0z" clip-rule="evenodd"/></svg>
                 Uitloggen
@@ -123,6 +127,24 @@
                 <p class="magazijn-intro" id="magazijn-intro"></p>
                 <div id="magazijn-results" class="magazijn-results"></div>
             </div>
+            <!-- Boek uit een Instagram-post: link plakken of screenshot kiezen (alleen beheerder) -->
+            <div id="share-box" class="share-box" style="display:none">
+                <p class="magazijn-intro">Boek gezien op Instagram? Plak de link van de post, of kies een screenshot.</p>
+                <form id="share-form" class="share-row">
+                    <input type="url" id="share-url" placeholder="https://www.instagram.com/p/..." autocomplete="off">
+                    <button type="submit" class="btn-modal-secondary" id="share-submit">Boeken herkennen</button>
+                    <label class="btn-modal-secondary share-file">
+                        Screenshot kiezen
+                        <input type="file" id="share-file" accept="image/*" hidden>
+                    </label>
+                </form>
+                <p class="magazijn-intro" id="share-status" style="display:none"></p>
+                <div id="share-results" class="magazijn-results"></div>
+                <div id="share-actions" class="share-actions" style="display:none">
+                    <button type="button" class="btn-add" id="share-add">Toevoegen</button>
+                    <button type="button" class="btn-modal-cancel" id="share-cancel">Annuleren</button>
+                </div>
+            </div>
             <div id="add-message" class="toast-message"></div>
         </div>
 
@@ -138,6 +160,20 @@
                     <input type="checkbox" id="setting-logging" onchange="saveSetting('logging_enabled', this.checked)">
                     <span class="toggle-slider"></span>
                 </label>
+            </div>
+            <div class="setting-row" id="token-row" style="display:none">
+                <div class="setting-info">
+                    <strong>Token voor de Opdracht</strong>
+                    <p id="token-status">Hiermee zet de Opdracht op je iPhone een boek uit Instagram op je wishlist.</p>
+                    <div id="token-reveal" class="token-reveal" style="display:none">
+                        <code id="token-value"></code>
+                        <button type="button" class="btn-modal-secondary" onclick="copyToken()">Kopieer</button>
+                    </div>
+                </div>
+                <div class="token-buttons">
+                    <button type="button" class="btn-modal-secondary" id="token-create" onclick="createToken()">Token maken</button>
+                    <button type="button" class="btn-modal-secondary" id="token-revoke" onclick="revokeToken()" style="display:none">Intrekken</button>
+                </div>
             </div>
         </div>
 
