@@ -4,6 +4,7 @@ Worker proces voor Wishlist applicatie.
 Leest pending items uit database, zoekt in Spotweb, en voegt toe aan SABnzbd.
 """
 import os
+import re
 import json
 import time
 import requests
@@ -40,6 +41,10 @@ BOEKENPAKKET_SAB_CATEGORY = os.environ.get("BOEKENPAKKET_SAB_CATEGORY") or SAB_C
 # Na een nieuw pakket: zo lang wachten en dan pending items tegen Calibre-Web checken
 BOEKENPAKKET_CALIBRE_DELAY = int(os.environ.get("BOEKENPAKKET_CALIBRE_DELAY", "3600"))  # 1 uur
 BOEKENPAKKET_SEEN_KEY = "boekenpakket_seen"
+# Extra reeksen pakketten, gescheiden door ';', elk als 'zoekterm::regex'. De regex
+# moet op de hele titel passen: 'E-Books' alleen zou ook 'Agatha Christie 78 E-books'
+# binnenhalen, 'E-Books 28-012-2026' is de wekelijkse reeks.
+BOEKENPAKKET_SERIES = os.environ.get("BOEKENPAKKET_SERIES", r"E-Books::E-Books \d\d-\d+-\d\d\d\d").strip()
 
 
 def candidate_matches(author: str, title: str, candidate_title: str) -> bool:
@@ -245,33 +250,69 @@ def spotweb_releases(query: str, limit: int = 50) -> List[dict]:
     return releases
 
 
+def pakket_bronnen() -> List[dict]:
+    """
+    De reeksen pakketten die gevolgd worden.
+
+    Returns: lijst van {'query', 'matches' (functie op de titel), 'seen_key', 'naam'}
+    """
+    bronnen = []
+    if BOEKENPAKKET_QUERY:
+        needle = _norm(BOEKENPAKKET_QUERY)
+        bronnen.append({
+            "query": BOEKENPAKKET_QUERY,
+            "matches": lambda title, needle=needle: needle in _norm(title),
+            "seen_key": BOEKENPAKKET_SEEN_KEY,
+            "naam": BOEKENPAKKET_QUERY,
+        })
+    for part in BOEKENPAKKET_SERIES.split(";"):
+        query, sep, pattern = part.strip().partition("::")
+        query, pattern = query.strip(), pattern.strip()
+        if not query or not sep or not pattern:
+            continue
+        try:
+            regex = re.compile(pattern, re.IGNORECASE)
+        except re.error:
+            continue
+        bronnen.append({
+            "query": query,
+            "matches": lambda title, regex=regex: bool(regex.fullmatch(title.strip())),
+            "seen_key": f"{BOEKENPAKKET_SEEN_KEY}:{_norm(query)}",
+            "naam": query,
+        })
+    return bronnen
+
+
 def check_boekenpakketten() -> int:
     """
-    Download nieuwe boekenpakketten (posts met BOEKENPAKKET_QUERY in de titel)
-    in hun geheel via SABnzbd. Welke posts al gezien zijn staat in de settings;
-    bij de allereerste run worden de bestaande pakketten alleen als gezien
-    gemarkeerd, zodat niet de hele historie alsnog binnenkomt.
+    Download nieuwe pakketten van elke gevolgde reeks in hun geheel via SABnzbd.
+    Welke posts al gezien zijn staat per reeks in de settings; bij de allereerste
+    run van een reeks worden de bestaande posts alleen als gezien gemarkeerd,
+    zodat niet de hele historie alsnog binnenkomt.
 
     Returns: aantal pakketten dat aan SABnzbd is toegevoegd
     """
-    if not BOEKENPAKKET_QUERY:
-        return 0
+    queued = 0
+    for bron in pakket_bronnen():
+        queued += _check_pakket_bron(bron)
+    return queued
 
+
+def _check_pakket_bron(bron: dict) -> int:
     try:
-        releases = spotweb_releases(BOEKENPAKKET_QUERY)
+        releases = spotweb_releases(bron["query"])
     except Exception as e:
         db.add_log(None, "warning", f"Boekenpakketten ophalen uit Spotweb mislukt: {e}")
         return 0
 
-    needle = _norm(BOEKENPAKKET_QUERY)
-    releases = [r for r in releases if needle in _norm(r["title"])]
+    releases = [r for r in releases if bron["matches"](r["title"])]
 
-    raw_seen = db.get_setting(BOEKENPAKKET_SEEN_KEY)
+    raw_seen = db.get_setting(bron["seen_key"])
     if raw_seen is None:
         if releases:
-            db.set_setting(BOEKENPAKKET_SEEN_KEY, json.dumps([r["guid"] for r in releases]))
+            db.set_setting(bron["seen_key"], json.dumps([r["guid"] for r in releases]))
             db.add_log(None, "info",
-                       f"Boekenpakketten volgen gestart: {len(releases)} bestaande pakketten overgeslagen, "
+                       f"Pakketten '{bron['naam']}' volgen gestart: {len(releases)} bestaande overgeslagen, "
                        f"nieuwe posts worden voortaan automatisch gedownload")
         return 0
 
@@ -289,7 +330,7 @@ def check_boekenpakketten() -> int:
             db.add_log(None, "info", f"✓ Boekenpakket toegevoegd aan SABnzbd: {release['title']}")
 
     if queued:
-        db.set_setting(BOEKENPAKKET_SEEN_KEY, json.dumps(seen[-500:]))
+        db.set_setting(bron["seen_key"], json.dumps(seen[-500:]))
 
     return queued
 
@@ -337,6 +378,17 @@ def deliver_from_magazijn(item: dict) -> bool:
     return True
 
 
+def library_lookup(query: str) -> List[tuple]:
+    """Boeken in de bibliotheek voor een zoekterm, als (titel, auteur); leeg als er niets is."""
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    found = []
+    for entry in calibreweb._opds_search(query) or []:
+        book_id, title, author = calibreweb._parse_opds_entry(entry, ns)
+        if book_id is not None:
+            found.append((title or "", author or ""))
+    return found
+
+
 def scan_magazijn() -> None:
     """
     Werk de index van het magazijn bij (nieuwe boekenpakketten, verdwenen bestanden).
@@ -347,14 +399,18 @@ def scan_magazijn() -> None:
     if not magazijn.is_configured():
         return
     try:
-        result = magazijn.scan()
+        result = magazijn.scan(library_lookup=library_lookup if calibreweb.is_configured() else None)
     except Exception as e:
         db.add_log(None, "warning", f"Magazijn indexeren mislukt: {e}")
         return
 
-    if result["added"] or result["removed"]:
+    for path, where in magazijn.last_duplicates:
+        db.add_log(None, "info", f"Dubbel weggegooid (staat al in {where}): {path}")
+
+    if result["added"] or result["removed"] or result.get("duplicates"):
+        dubbel = f", {result['duplicates']} dubbele weggegooid" if result.get("duplicates") else ""
         db.add_log(None, "info",
-                   f"Magazijn bijgewerkt: {result['added']} erbij, {result['removed']} eraf, "
+                   f"Magazijn bijgewerkt: {result['added']} erbij, {result['removed']} eraf{dubbel}, "
                    f"{result['total']} boeken totaal")
 
     if result["added"]:

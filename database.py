@@ -686,6 +686,13 @@ def magazijn_files() -> Dict[str, Dict[str, Any]]:
         return {row["path"]: dict(row) for row in rows}
 
 
+def magazijn_all() -> List[Dict[str, Any]]:
+    """Alle bestanden in de index met titel en auteur (voor het ontdubbelen)."""
+    with get_db() as conn:
+        rows = conn.execute("SELECT id, path, title, author FROM magazijn").fetchall()
+        return [dict(row) for row in rows]
+
+
 def magazijn_upsert(path: str, title: str, author: str, pakket: str,
                     size: int, mtime: float, search_text: str) -> None:
     """Voeg een bestand toe aan de index, of werk het bij als het pad al bestaat."""

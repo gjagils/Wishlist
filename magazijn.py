@@ -18,13 +18,15 @@ from typing import Dict, List, Optional, Tuple
 from lxml import etree
 
 import database as db
-from textmatch import norm, tokens
+from textmatch import STOPWORDS, norm, tokens
 
 MAGAZIJN_DIR = os.environ.get("MAGAZIJN_DIR", "").strip()
 IMPORT_DIR = os.environ.get("CALIBRE_IMPORT_DIR", "").strip()
 
 # Bestanden die korter geleden zijn gewijzigd worden mogelijk nog geschreven
 MIN_AGE_SECONDS = 60
+# Nieuwe bestanden die al in het magazijn of de bibliotheek staan weggooien (0 = uit)
+DEDUPE = os.environ.get("MAGAZIJN_ONTDUBBELEN", "1") != "0"
 
 DC = "{http://purl.org/dc/elements/1.1/}"
 CONTAINER_NS = {"c": "urn:oasis:names:tc:opendocument:xmlns:container"}
@@ -90,18 +92,77 @@ def _describe(full_path: str) -> Tuple[str, str]:
     return title, author
 
 
-def scan() -> Dict[str, int]:
+# Wat de laatste scan als dubbel heeft weggegooid: [(pad, "magazijn" of "bibliotheek")]
+last_duplicates: List[tuple] = []
+
+
+def title_key(title: str) -> str:
+    """
+    Sleutel waarop een titel als 'dezelfde' telt: zonder jaartal, taalcode,
+    hoofdletters, leestekens en lidwoorden. Alleen de titel uit de metadata telt;
+    delen van de bestandsnaam ('... - Thriller') zijn te onbetrouwbaar om op weg te gooien.
+    """
+    cleaned = norm(re.sub(r"\(\d{4}\)|\[[^\]]*\]|\bNL\b", " ", title or "")).replace("-", " ")
+    # Losse cijfers en letters blijven staan: 'Deel 3' is een ander boek dan 'Deel 8'
+    return " ".join(w for w in cleaned.split() if w not in STOPWORDS)
+
+
+# Woorden die geen auteur aanduiden ('Diverse auteurs', 'Onbekend')
+_NO_AUTHOR = {"unknown", "onbekend", "anoniem", "diversen", "diverse", "auteur", "auteurs", "author", "authors", "various"}
+
+
+def author_keys(author: str) -> set:
+    """Naamdelen van een auteur; leeg bij 'Onbekend', 'Diverse auteurs' en dergelijke."""
+    return {t for t in tokens(author) if len(t) > 2 and not t.isdigit() and t not in _NO_AUTHOR}
+
+
+def _is_duplicate(title: str, author: str, index: Dict[str, list], library_lookup) -> Optional[str]:
+    """
+    Staat dit boek al in het magazijn of in de bibliotheek? Geeft terug waar, anders None.
+
+    Hetzelfde boek = dezelfde titel én een gedeeld naamdeel van de auteur, allebei
+    uit de metadata van het bestand. Ontbreekt een van de twee, dan blijft het boek.
+    """
+    key = title_key(title)
+    authors = author_keys(author)
+    if not key or not authors:
+        return None
+
+    if any(other & authors for other in index.get(key, [])):
+        return "magazijn"
+
+    if library_lookup:
+        try:
+            hits = library_lookup(title)
+        except Exception:
+            hits = []  # bibliotheek onbereikbaar: niet weggooien
+        for hit_title, hit_author in hits:
+            if title_key(hit_title) == key and author_keys(hit_author) & authors:
+                return "bibliotheek"
+    return None
+
+
+def scan(library_lookup=None) -> Dict[str, int]:
     """
     Werk de index bij: nieuwe en gewijzigde epubs erbij, verdwenen bestanden eruit.
 
-    Returns: {'added': n, 'removed': n, 'total': n}
+    Een nieuw bestand dat al in het magazijn of (via library_lookup) in de
+    bibliotheek staat wordt weggegooid in plaats van toegevoegd. Staat het
+    ontdubbelen uit (MAGAZIJN_ONTDUBBELEN=0) of mag er niet in de map
+    geschreven worden, dan komt alles gewoon in de index.
+
+    Returns: {'added': n, 'removed': n, 'duplicates': n, 'total': n}
     """
     if not is_configured():
-        return {"added": 0, "removed": 0, "total": 0}
+        return {"added": 0, "removed": 0, "duplicates": 0, "total": 0}
 
     known = db.magazijn_files()
     seen = set()
     added = 0
+    duplicates = 0
+    del last_duplicates[:]
+    dedupe = DEDUPE and os.access(MAGAZIJN_DIR, os.W_OK)
+    index = None  # titelsleutel -> auteurs van wat er al ligt; pas opbouwen als er iets nieuws is
     now = time.time()
 
     for root, dirs, files in os.walk(MAGAZIJN_DIR):
@@ -127,6 +188,30 @@ def scan() -> Dict[str, int]:
                 continue
 
             title, author = _describe(full_path)
+
+            if dedupe and not old:
+                if index is None:
+                    index = {}
+                    for entry in db.magazijn_all():
+                        # Alleen wat er nog echt ligt: een verplaatst bestand mag niet
+                        # tegen zijn eigen oude regel wegvallen
+                        if os.path.isfile(os.path.join(MAGAZIJN_DIR, entry["path"])):
+                            index.setdefault(title_key(entry["title"]), []).append(
+                                author_keys(entry["author"]))
+                # Voor weggooien telt alleen wat in het bestand zelf staat, niet de bestandsnaam
+                meta_title, meta_author = read_epub_metadata(full_path)
+                where = _is_duplicate(meta_title, meta_author, index, library_lookup)
+                if where:
+                    try:
+                        os.remove(full_path)
+                        seen.discard(rel_path)
+                        duplicates += 1
+                        last_duplicates.append((rel_path, where))
+                        continue
+                    except OSError:
+                        pass  # niet weg te gooien: dan gewoon opnemen
+                index.setdefault(title_key(title), []).append(author_keys(author))
+
             pakket = rel_path.split(os.sep)[0] if os.sep in rel_path else ""
             search_text = " ".join(tokens(f"{author} {title} {os.path.splitext(name)[0]}"))
             db.magazijn_upsert(rel_path, title, author, pakket, stat.st_size, stat.st_mtime, search_text)
@@ -137,7 +222,7 @@ def scan() -> Dict[str, int]:
     if gone:
         db.magazijn_delete(gone)
 
-    return {"added": added, "removed": len(gone), "total": db.magazijn_count()}
+    return {"added": added, "removed": len(gone), "duplicates": duplicates, "total": db.magazijn_count()}
 
 
 def search(query: str, limit: int = 50) -> List[dict]:

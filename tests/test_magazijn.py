@@ -63,7 +63,7 @@ class MagazijnTest(unittest.TestCase):
 
         result = self.magazijn.scan()
 
-        self.assertEqual(result, {"added": 2, "removed": 0, "total": 2})
+        self.assertEqual(result, {"added": 2, "removed": 0, "duplicates": 0, "total": 2})
         ei = self.magazijn.search("gouden ei")[0]
         self.assertEqual((ei["title"], ei["author"], ei["pakket"]),
                          ("Het Gouden Ei", "Tim Krabbé", "Week 50 Deel 1"))
@@ -79,8 +79,8 @@ class MagazijnTest(unittest.TestCase):
         self.add("p/drie.epub", "Drie", "C Auteur")
         result = self.magazijn.scan()
 
-        self.assertEqual(result, {"added": 1, "removed": 1, "total": 2})
-        self.assertEqual(self.magazijn.scan(), {"added": 0, "removed": 0, "total": 2})
+        self.assertEqual(result, {"added": 1, "removed": 1, "duplicates": 0, "total": 2})
+        self.assertEqual(self.magazijn.scan(), {"added": 0, "removed": 0, "duplicates": 0, "total": 2})
 
     def test_scan_slaat_bestand_over_dat_nog_geschreven_wordt(self):
         self.add("p/vers.epub", "Vers", "A Auteur")
@@ -140,12 +140,99 @@ class MagazijnTest(unittest.TestCase):
         entry = self.magazijn.search("chimaera")[0]
         self.assertEqual((entry["title"], entry["author"]), ("Chimaera", ""))
 
+    def test_dubbel_boek_in_nieuw_pakket_wordt_weggegooid(self):
+        self.add("Uit Calibre/701 - Dan Ames - Hinderlaag.epub", "Hinderlaag", "Dan Ames")
+        self.assertEqual(self.magazijn.scan()["added"], 1)
+
+        self.add("E-Books 28/Ames, Dan - Jack Reacher cases 22 - Hinderlaag (2026).epub", "Hinderlaag", "Dan Ames")
+        self.add("E-Books 28/Backman, Fredrik - Mijn vrienden (2026).epub", "Mijn vrienden", "Fredrik Backman")
+        self.add("E-Books 28/Ander, Iemand - Hinderlaag (2026).epub", "Hinderlaag", "Iemand Ander")
+        result = self.magazijn.scan()
+
+        self.assertEqual((result["added"], result["duplicates"], result["total"]), (2, 1, 3))
+        self.assertFalse(os.path.exists(os.path.join(self.store, "E-Books 28", "Ames, Dan - Jack Reacher cases 22 - Hinderlaag (2026).epub")))
+        self.assertTrue(os.path.exists(os.path.join(self.store, "Uit Calibre", "701 - Dan Ames - Hinderlaag.epub")))
+        self.assertTrue(os.path.exists(os.path.join(self.store, "E-Books 28", "Ander, Iemand - Hinderlaag (2026).epub")))
+
+    def test_boek_dat_al_in_de_bibliotheek_staat_wordt_weggegooid(self):
+        self.add("Pakket/McGowan, Claire - Ik weet wie je bent (2026).epub", "Ik weet wie je bent", "Claire McGowan")
+        self.add("Pakket/McGowan, Claire - Ik weet het (2026).epub", "Ik weet het", "Claire McGowan")
+        vragen = []
+
+        def bibliotheek(query):
+            vragen.append(query)
+            return [("Ik weet wie je bent", "Claire McGowan"), ("Ik weet wie je bent", "Iemand Anders")]
+
+        result = self.magazijn.scan(library_lookup=bibliotheek)
+
+        self.assertEqual((result["added"], result["duplicates"]), (1, 1))
+        self.assertEqual(self.magazijn.search("mcgowan")[0]["title"], "Ik weet het")
+
+    def test_bibliotheek_onbereikbaar_gooit_niets_weg(self):
+        self.add("Pakket/McGowan, Claire - Ik weet wie je bent (2026).epub", "Ik weet wie je bent", "Claire McGowan")
+
+        def kapot(query):
+            raise RuntimeError("geen verbinding")
+
+        self.assertEqual(self.magazijn.scan(library_lookup=kapot)["added"], 1)
+
+    def test_verplaatst_bestand_blijft_bestaan(self):
+        self.add("Oud/Dan Ames - Hinderlaag.epub", "Hinderlaag", "Dan Ames")
+        self.magazijn.scan()
+        os.makedirs(os.path.join(self.store, "Nieuw"))
+        os.rename(os.path.join(self.store, "Oud", "Dan Ames - Hinderlaag.epub"),
+                  os.path.join(self.store, "Nieuw", "Dan Ames - Hinderlaag.epub"))
+
+        result = self.magazijn.scan()
+
+        self.assertEqual((result["duplicates"], result["total"]), (0, 1))
+        self.assertTrue(os.path.exists(os.path.join(self.store, "Nieuw", "Dan Ames - Hinderlaag.epub")))
+
+    def test_onbekende_auteurs_zijn_geen_dubbelen(self):
+        self.add("A/een.epub", "Untitled", "Onbekend")
+        self.add("B/twee.epub", "Untitled", "Unknown")
+        self.add("C/Verhalen - Jan Jansen.epub", "Verhalen", "Diverse auteurs")
+        self.add("D/Verhalen - Piet Pieters.epub", "Verhalen", "Diverse Auteurs")
+
+        result = self.magazijn.scan()
+
+        self.assertEqual((result["added"], result["duplicates"]), (4, 0))
+
+    def test_dubbelen_worden_per_bestand_bijgehouden(self):
+        self.add("A/Dan Ames - Hinderlaag.epub", "Hinderlaag", "Dan Ames")
+        self.magazijn.scan()
+        self.add("B/Ames, Dan - Hinderlaag.epub", "Hinderlaag", "Dan Ames")
+        self.magazijn.scan()
+        self.assertEqual(self.magazijn.last_duplicates, [(os.path.join("B", "Ames, Dan - Hinderlaag.epub"), "magazijn")])
+
+    def test_delen_van_een_reeks_zijn_geen_dubbelen(self):
+        self.add("A/een.epub", "The Alpha Plague 3 (Nederlandse editie)", "Michael Robertson")
+        self.add("A/twee.epub", "The Alpha Plague 8 (Nederlandse editie)", "Michael Robertson")
+        self.add("A/drie.epub", "125 Coachoefeningen, deel 1", "Annelies Vermeulen")
+        self.add("A/vier.epub", "125 Coachoefeningen, deel 2", "Annelies Vermeulen")
+        self.add("A/vijf.epub", "Kronieken I", "Jan Jansen")
+        self.add("A/zes.epub", "Kronieken V", "Jan Jansen")
+
+        result = self.magazijn.scan()
+
+        self.assertEqual((result["added"], result["duplicates"]), (6, 0))
+
+    def test_ontdubbelen_uit(self):
+        os.environ["MAGAZIJN_ONTDUBBELEN"] = "0"
+        self.magazijn = importlib.reload(self.magazijn)
+        try:
+            self.add("A/Dan Ames - Hinderlaag.epub", "Hinderlaag", "Dan Ames")
+            self.add("B/Ames, Dan - Hinderlaag.epub", "Hinderlaag", "Dan Ames")
+            self.assertEqual(self.magazijn.scan()["added"], 2)
+        finally:
+            del os.environ["MAGAZIJN_ONTDUBBELEN"]
+
     def test_uit_zonder_instellingen(self):
         os.environ["MAGAZIJN_DIR"] = ""
         self.magazijn = importlib.reload(self.magazijn)
 
         self.assertFalse(self.magazijn.is_configured())
-        self.assertEqual(self.magazijn.scan(), {"added": 0, "removed": 0, "total": 0})
+        self.assertEqual(self.magazijn.scan(), {"added": 0, "removed": 0, "duplicates": 0, "total": 0})
 
 
 if __name__ == "__main__":
