@@ -313,6 +313,24 @@ class RecognizeTest(Base):
         self.post.return_value = FakeResponse(text="<html>geen json</html>")
         self.assertEqual(self.bh.recognize([(JPEG, "image/jpeg")]), [])
 
+    def test_boek_met_twee_auteurs_wordt_een_boek(self):
+        # zo meldde het model de reel van de Maand van de Scandinavische Thriller
+        self.post.return_value = model_answer([
+            {"auteur": "Elsa Swärd", "titel": "Roofzucht"},
+            {"auteur": "Cornelia Swärd", "titel": "Roofzucht"},
+            {"auteur": "Jørn Lier Horst", "titel": "De man in het raam"},
+            {"auteur": "Jon-Erik Fjell", "titel": "De Man in het Raam"},
+            {"auteur": "Lena Sundström en Jens Mikkelsen", "titel": "Verstoten"},
+            {"auteur": "Jens Mikkelsen", "titel": "Verstoten"},
+            {"auteur": "Ragnar Jónasson", "titel": "De mist"},
+        ])
+        self.assertEqual(self.bh.recognize([(JPEG, "image/jpeg")]), [
+            {"author": "Elsa Swärd & Cornelia Swärd", "title": "Roofzucht"},
+            {"author": "Jørn Lier Horst & Jon-Erik Fjell", "title": "De man in het raam"},
+            {"author": "Lena Sundström & Jens Mikkelsen", "title": "Verstoten"},
+            {"author": "Ragnar Jónasson", "title": "De mist"},
+        ])
+
     def test_dubbele_boeken_en_witruimte_worden_opgeschoond(self):
         self.post.return_value = model_answer([
             {"auteur": "  Piergiorgio   Pulixi ", "titel": "De donkere zee"},
@@ -375,8 +393,21 @@ class EndpointTest(Base):
         self.assertEqual(set(items), {"De donkere zee", "Zomerzon - deel 2"})
         item = items["De donkere zee"]
         self.assertEqual((item["author"], item["user_id"], item["shelf_name"], item["added_via"]),
-                         ("Piergiorgio Pulixi", self.admin["id"], "Gerd-Jan", "instagram"))
+                         ("Piergiorgio Pulixi", self.admin["id"], None, "instagram"))
         self.assertEqual(self.threads.call_count, 2)  # voor elk boek start het zoeken
+
+    def test_opdracht_kan_een_vaste_plank_meesturen(self):
+        self.share(self.token(), data={"chosen": "Suzanne Vermeer - Zomerzon", "shelf_name": "Kobo GJ (Openbaar)"})
+        self.assertEqual(self.wishes()[0]["shelf_name"], "Kobo GJ (Openbaar)")
+
+    def test_boek_met_andere_schrijfwijze_van_de_auteurs_staat_er_al_op(self):
+        self.db.add_wishlist_item("Lena Sundström", "Verstoten")
+        self.post.return_value = model_answer([
+            {"auteur": "Lena Sundstrom & Jens Mikkelsen", "titel": "Verstoten!"}, VERMEER])
+        data = self.share(self.token(), data=self.LINK).get_json()
+        self.assertEqual([b["on_wishlist"] for b in data["books"]], [True, False])
+        # zelfde titel van een heel andere auteur is een ander boek
+        self.assertIsNone(self.db.find_wishlist_item("Karin Slaughter", "Verstoten"))
 
     def test_pagina_stuurt_gekozen_boeken_als_json_met_sessie(self):
         with self.client.session_transaction() as session:
@@ -513,7 +544,7 @@ class MailTest(Base):
         self.assertEqual(self.handle(self.LINK), 1)
         item = [i for i in self.wishes() if i["title"] == "De donkere zee"][0]
         self.assertEqual((item["user_id"], item["shelf_name"], item["added_via"]),
-                         (self.admin["id"], "Gerd-Jan", "instagram"))
+                         (self.admin["id"], None, "instagram"))
         self.sent.assert_called_once()
         to, subject, body = self.sent.call_args.args
         self.assertEqual(to, ["beheer@example.com"])

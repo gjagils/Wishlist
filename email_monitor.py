@@ -575,7 +575,9 @@ def handle_instagram_mail(subject: str, body: str, from_header: str, sender_emai
               "toe op de Wishlist-pagina.")
         return 0
 
-    shelf_name = admin['allowed_shelves'][0] if admin.get('allowed_shelves') else None
+    # Geen plank: een beheerder heeft alle planken, dus er valt niets zinnigs te raden.
+    # De plank is daarna per boek te kiezen op de pagina.
+    shelf_name = None
     added, skipped = [], []
     for book in books:
         label = f"{book['author']} - {book['title']}"
