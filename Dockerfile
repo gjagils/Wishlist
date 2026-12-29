@@ -3,6 +3,11 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+# ffmpeg knipt beelden uit de video van een Instagram-reel (boekherkenning.py)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
 # Dependencies apart - wordt gecached zolang requirements.txt niet wijzigt
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \

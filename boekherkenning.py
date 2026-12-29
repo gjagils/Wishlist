@@ -3,17 +3,22 @@ Boeken herkennen in een gedeelde Instagram-post of een screenshot.
 
 Een gedeelde link wordt uitgelezen via de embed-pagina van Instagram: die geeft
 zonder inloggen het bijschrift en de afbeeldingen (bij een carrousel alle dia's,
-bij een reel alleen het omslagbeeld). Bijschrift en beelden gaan samen naar een
-Claude-model, dat per boek auteur en titel teruggeeft.
+bij een reel het omslagbeeld). Van een reel wordt daarnaast de video opgehaald
+met yt-dlp en knipt ffmpeg er een reeks beelden uit. Bijschrift en beelden gaan
+samen naar een Claude-model, dat per boek auteur en titel teruggeeft.
 
-Staat het boek alleen in de video van een reel, dan is er niets te lezen; daarvoor
-is de screenshot-ingang. Zonder ANTHROPIC_API_KEY staat de functie uit.
+Lukt het ophalen van de video niet (yt-dlp of ffmpeg ontbreekt, of Instagram
+werkt niet mee), dan blijft het bij bijschrift en omslagbeeld. Zonder
+ANTHROPIC_API_KEY staat de functie uit.
 """
 import base64
+import glob
 import html
 import json
 import os
 import re
+import subprocess
+import tempfile
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional, Tuple
@@ -24,6 +29,10 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "").strip()
 MODEL = os.environ.get("BOEKHERKENNING_MODEL", "").strip() or "claude-haiku-5-5"
 
 MAX_IMAGES = 20                      # dia's van een carrousel die meegaan naar het model
+MAX_FRAMES = 40                      # beelden uit de video van een reel
+VIDEO_SECONDS = 180                  # langer dan dit wordt van een video niet bekeken
+VIDEO_MAX_BYTES = 80_000_000
+FRAME_WIDTH = 720
 MAX_IMAGE_BYTES = 3_700_000          # ruim onder de API-grens van 10 MB per afbeelding (na base64)
 MAX_TOTAL_BYTES = 24_000_000         # alle beelden samen: houdt de aanvraag klein en snel
 MAX_BOOKS = 25
@@ -51,6 +60,9 @@ PROMPT = (
     "Je krijgt een Instagram-post of een screenshot waarin boeken worden aangeraden: "
     "een of meer afbeeldingen en soms het bijschrift. Bepaal welke boeken erin staan en "
     "meld ze met het gereedschap boeken_melden.\n"
+    "- De afbeeldingen kunnen opeenvolgende beelden uit een video zijn; hetzelfde boek "
+    "komt dan vaker voorbij en is soms half in beeld. Combineer wat je over de beelden "
+    "heen leest.\n"
     "- Meld alleen boeken waarvan je titel en auteur kunt lezen op een omslag, in de "
     "tekst in beeld of in het bijschrift. Raad niet: liever een boek te weinig dan een "
     "verzonnen titel.\n"
@@ -171,25 +183,37 @@ def _pick_image(node: dict) -> Optional[str]:
     return node.get("display_url") or (resources[0]["src"] if resources else None)
 
 
+def _embed_media(page: str) -> Optional[dict]:
+    """De gegevens van de post die als JSON in de embed-pagina staan, als die er zijn."""
+    match = re.search(r'"contextJSON":"((?:[^"\\]|\\.)*)"', page)
+    if not match:
+        return None
+    try:
+        media = json.loads(json.loads('"' + match.group(1) + '"'))["gql_data"]["shortcode_media"]
+    except (ValueError, KeyError, TypeError):
+        return None
+    return media if isinstance(media, dict) else None
+
+
+def embed_is_video(page: str) -> bool:
+    media = _embed_media(page)
+    return bool(media and media.get("is_video"))
+
+
 def parse_embed(page: str) -> Tuple[str, List[str]]:
     """Bijschrift en afbeeldings-URL's uit de embed-pagina van een post."""
     caption, urls = "", []
 
-    match = re.search(r'"contextJSON":"((?:[^"\\]|\\.)*)"', page)
-    if match:
-        try:
-            media = json.loads(json.loads('"' + match.group(1) + '"'))["gql_data"]["shortcode_media"]
-        except (ValueError, KeyError, TypeError):
-            media = None
-        if media:
-            edges = (media.get("edge_media_to_caption") or {}).get("edges") or []
-            if edges:
-                caption = ((edges[0].get("node") or {}).get("text") or "").strip()
-            children = (media.get("edge_sidecar_to_children") or {}).get("edges") or []
-            for node in [e.get("node") or {} for e in children] or [media]:
-                url = _pick_image(node)
-                if url and url not in urls:
-                    urls.append(url)
+    media = _embed_media(page)
+    if media:
+        edges = (media.get("edge_media_to_caption") or {}).get("edges") or []
+        if edges:
+            caption = ((edges[0].get("node") or {}).get("text") or "").strip()
+        children = (media.get("edge_sidecar_to_children") or {}).get("edges") or []
+        for node in [e.get("node") or {} for e in children] or [media]:
+            url = _pick_image(node)
+            if url and url not in urls:
+                urls.append(url)
 
     if not caption:
         match = re.search(r'<div class="Caption"[^>]*>(.*?)<div class="CaptionComments"', page, re.S)
@@ -223,10 +247,62 @@ def _download_post_image(url: str) -> Optional[Tuple[bytes, str]]:
     return data, mime
 
 
+def spread(items: list, count: int) -> list:
+    """Kies hoogstens `count` onderdelen, gelijkmatig verdeeld over de hele lijst."""
+    if len(items) <= count:
+        return list(items)
+    step = len(items) / count
+    return [items[int(i * step + step / 2)] for i in range(count)]
+
+
+def video_frames(code: str) -> List[Tuple[bytes, str]]:
+    """
+    Haal de video van een reel op en knip er beelden uit, gelijkmatig over de video.
+    Geeft een lege lijst als het niet lukt; de aanroeper valt dan terug op het omslagbeeld.
+    """
+    try:
+        import yt_dlp
+    except ImportError:
+        print("[boekherkenning] yt-dlp ontbreekt: video van de reel niet bekeken", flush=True)
+        return []
+
+    with tempfile.TemporaryDirectory(prefix="reel-") as tmp:
+        options = {
+            "quiet": True, "no_warnings": True, "noprogress": True, "noplaylist": True,
+            "socket_timeout": 20, "retries": 1, "max_filesize": VIDEO_MAX_BYTES,
+            # alleen beeld, hoog genoeg om een omslag te lezen
+            "format": "bv*[height<=1280]/b[height<=1280]/b",
+            "outtmpl": os.path.join(tmp, "video.%(ext)s"),
+        }
+        try:
+            with yt_dlp.YoutubeDL(options) as ydl:
+                ydl.extract_info(f"https://www.instagram.com/reel/{code}/", download=True)
+            videos = glob.glob(os.path.join(tmp, "video.*"))
+            if not videos:
+                raise RuntimeError("geen videobestand")
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-nostdin", "-t", str(VIDEO_SECONDS), "-i", videos[0],
+                 "-vf", f"fps=2,scale={FRAME_WIDTH}:-2", "-q:v", "4",
+                 os.path.join(tmp, "f%05d.jpg")],
+                check=True, capture_output=True, timeout=120)
+        except Exception as e:
+            print(f"[boekherkenning] video van reel {code} niet gelezen: "
+                  f"{type(e).__name__}: {str(e)[:200]}", flush=True)
+            return []
+
+        frames = []
+        for path in spread(sorted(glob.glob(os.path.join(tmp, "f*.jpg"))), MAX_FRAMES):
+            with open(path, "rb") as handle:
+                data = handle.read()
+            if sniff_image(data) and len(data) <= MAX_IMAGE_BYTES:
+                frames.append((data, "image/jpeg"))
+        return frames
+
+
 def fetch_post(text: str) -> Dict:
     """Lees een gedeelde Instagram-link uit. Returns {'caption': str, 'images': [(bytes, mime)]}."""
     code = find_shortcode(text)
-    caption, urls = "", []
+    caption, urls, is_video = "", [], False
     for agent in USER_AGENTS:
         try:
             resp = requests.get(f"https://www.instagram.com/p/{code}/embed/captioned/",
@@ -235,6 +311,7 @@ def fetch_post(text: str) -> Dict:
             raise HerkenFout("Instagram is niet bereikbaar. Probeer het later opnieuw.")
         if resp.status_code == 200:
             caption, urls = parse_embed(resp.text)
+            is_video = embed_is_video(resp.text)
         if caption or urls:
             break
     if not caption and not urls:
@@ -244,7 +321,11 @@ def fetch_post(text: str) -> Dict:
     with ThreadPoolExecutor(max_workers=6) as pool:
         images = [img for img in pool.map(_download_post_image, urls) if img]
 
-    return {"caption": caption, "images": images}
+    # Reel: het omslagbeeld eerst, daarna de beelden uit de video
+    if is_video:
+        images = images[:1] + video_frames(code)
+
+    return {"caption": caption, "images": images, "video": is_video}
 
 
 # ===== MODEL =====
@@ -281,7 +362,7 @@ def recognize(images: List[Tuple[bytes, str]], caption: str = "") -> List[Dict[s
         return []
 
     content, total = [], 0
-    for data, mime in images[:MAX_IMAGES]:
+    for data, mime in images[:MAX_FRAMES + 1]:
         total += len(data)
         if total > MAX_TOTAL_BYTES:
             break

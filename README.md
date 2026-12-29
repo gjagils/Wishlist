@@ -188,7 +188,7 @@ Dit is alleen voor de beheerder en werkt pas als `ANTHROPIC_API_KEY` is ingestel
 **Wat er wel en niet gelezen kan worden**
 
 - Een foto of carrousel: het bijschrift en alle beelden. Dit werkt het best.
-- Een reel: alleen het bijschrift en het omslagbeeld. De video zelf geeft Instagram niet vrij. Staat het boek alleen in de video, dan meldt Wishlist dat er niets herkend is; maak dan een screenshot op het moment dat het boek in beeld is en deel die (zie "Screenshot delen").
+- Een reel: het bijschrift, het omslagbeeld en de video. Wishlist haalt de video op en knipt er tot 40 beelden uit, gelijkmatig verdeeld over de eerste drie minuten. Een boek wordt herkend als titel en auteur leesbaar in beeld komen; wat alleen gezegd wordt, hoort Wishlist niet. Een reel duurt daardoor wat langer dan een foto. Lukt het ophalen van de video een keer niet, dan blijft het bij bijschrift en omslagbeeld, en kun je een screenshot delen (zie "Screenshot delen").
 - Een post van een privé-account is niet uit te lezen; ook daar helpt een screenshot.
 
 ### Stap 1: token maken
@@ -230,7 +230,7 @@ Tip: zet de opdracht vooraan in het deelblad via **Bewerk acties…** onderaan h
 
 ### Screenshot delen
 
-Voor een reel waarin het boek alleen in de video te zien is. Maak een tweede opdracht, `Screenshot naar wishlist`, precies zoals hierboven met twee verschillen:
+Voor als de link niets oplevert, bijvoorbeeld bij een privé-account of als de video van een reel niet op te halen is. Maak een tweede opdracht, `Screenshot naar wishlist`, precies zoals hierboven met twee verschillen:
 
 - Bij actie 1: ontvang alleen **Afbeeldingen**.
 - Zet vóór actie 2 de actie **Converteer afbeelding** (naar **JPEG**), en geef het formulierveld in actie 2 het type **Bestand**, sleutel `image`, waarde **Geconverteerde afbeelding**.

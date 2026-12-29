@@ -567,7 +567,7 @@ def handle_instagram_mail(subject: str, body: str, from_header: str, sender_emai
         print("   Geen boek herkend in de post")
         reply("Geen boek herkend in de Instagram-post",
               "In het bijschrift en de beelden van deze post is geen boek herkend. "
-              "Staat het boek alleen in de video? Maak dan een screenshot en voeg die "
+              "Is het boek wel te zien? Maak dan een screenshot en voeg die "
               "toe op de Wishlist-pagina.")
         return 0
 
