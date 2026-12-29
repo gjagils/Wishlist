@@ -684,7 +684,7 @@ def api_wishlist_from_share():
     if not books:
         result['message'] = ('Geen boek herkend in deze afbeelding.' if upload else
                              'Geen boek herkend in het bijschrift of de beelden van deze post. '
-                             'Staat het boek alleen in de video? Deel dan een screenshot.')
+                             'Is het boek wel te zien? Deel dan een screenshot.')
     elif not new_books:
         result['message'] = 'Staat al op de wishlist: ' + '; '.join(b['label'] for b in books) + '.'
     elif confirm and len(new_books) == 1:

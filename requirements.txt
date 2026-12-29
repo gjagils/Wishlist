@@ -2,3 +2,6 @@ Flask==3.0.0
 Werkzeug==3.0.1
 requests==2.31.0
 lxml==5.1.0
+# Video van een Instagram-reel ophalen. Bewust zonder vaste versie: Instagram verandert
+# geregeld en alleen een recente yt-dlp blijft werken.
+yt-dlp

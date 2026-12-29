@@ -29,6 +29,18 @@ class FakeResponse:
         return self._payload
 
 
+def reel_page(caption):
+    """Embed-pagina van een reel: één omslagbeeld en is_video."""
+    media = {
+        "__typename": "GraphVideo", "is_video": True,
+        "edge_media_to_caption": {"edges": [{"node": {"text": caption}}]},
+        "display_url": CDN + "omslag.jpg",
+        "display_resources": [{"config_width": 640, "src": CDN + "omslag.jpg?w=640"}],
+    }
+    context = json.dumps({"gql_data": {"shortcode_media": media}})
+    return '<script>x({"contextJSON":' + json.dumps(context) + "})</script>"
+
+
 def embed_page(caption, image_names):
     """Embed-pagina zoals Instagram die voor een carrousel geeft: JSON in een JS-string."""
     def node(name):
@@ -165,6 +177,95 @@ class LinkParsingTest(Base):
                     "http://instagram.fams1-1.fna.fbcdn.net/a.jpg", "https://fbcdn.net.evil.example/a.jpg"):
             self.assertIsNone(self.bh._download_post_image(url), url)
         self.get.assert_not_called()
+
+
+class ReelTest(Base):
+    LINK = "https://www.instagram.com/reel/Dhh7MEFIKrq/?knvt=abc"
+
+    def setUp(self):
+        super().setUp()
+        self.page = reel_page("Welke van deze zes ga jij lezen?")
+        self.frames = self.patch(self.bh, "video_frames", mock.MagicMock(
+            return_value=[(JPEG, "image/jpeg")] * 3))
+
+    def test_reel_stuurt_omslag_en_beelden_uit_de_video_naar_het_model(self):
+        self.bh.books_from_link(self.LINK)
+        self.frames.assert_called_once_with("Dhh7MEFIKrq")
+        content = self.post.call_args.kwargs["json"]["messages"][0]["content"]
+        self.assertEqual([part["type"] for part in content], ["image"] * 4 + ["text", "text"])
+
+    def test_zonder_video_blijft_het_bij_omslag_en_bijschrift(self):
+        self.frames.return_value = []
+        post = self.bh.fetch_post(self.LINK)
+        self.assertEqual(len(post["images"]), 1)
+        self.assertTrue(post["video"])
+
+    def test_foto_of_carrousel_haalt_geen_video_op(self):
+        self.page = embed_page("Nieuwe thrillers", ["a.jpg", "b.jpg"])
+        self.bh.fetch_post("https://www.instagram.com/p/Df4uUvKCF2H/")
+        self.frames.assert_not_called()
+
+    def test_beelden_worden_gelijkmatig_over_de_video_gekozen(self):
+        self.assertEqual(self.bh.spread(list(range(5)), 40), [0, 1, 2, 3, 4])
+        chosen = self.bh.spread(list(range(360)), 40)
+        self.assertEqual(len(chosen), 40)
+        self.assertEqual(chosen, sorted(set(chosen)))
+        self.assertLess(chosen[0], 9)
+        self.assertGreater(chosen[-1], 350)
+
+
+class VideoFramesTest(Base):
+    """De echte video_frames, met yt-dlp en ffmpeg nagebootst."""
+
+    def fake_ydl(self, fail=False):
+        test = self
+
+        class FakeYDL:
+            def __init__(self, options):
+                test.options = options
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def extract_info(self, url, download):
+                test.video_url = url
+                if fail:
+                    raise RuntimeError("login required")
+                with open(test.options["outtmpl"].replace("%(ext)s", "mp4"), "wb") as handle:
+                    handle.write(b"video")
+
+        return mock.MagicMock(YoutubeDL=FakeYDL)
+
+    def fake_ffmpeg(self, count):
+        def run(command, **kwargs):
+            self.command = command
+            pattern = command[-1]
+            for i in range(count):
+                with open(pattern % (i + 1), "wb") as handle:
+                    handle.write(JPEG)
+        return run
+
+    def test_video_wordt_opgehaald_en_in_beelden_geknipt(self):
+        self.patch(self.bh.subprocess, "run", self.fake_ffmpeg(100))
+        with mock.patch.dict(sys.modules, {"yt_dlp": self.fake_ydl()}):
+            frames = self.bh.video_frames("Dhh7MEFIKrq")
+        self.assertEqual(len(frames), self.bh.MAX_FRAMES)
+        self.assertEqual(frames[0], (JPEG, "image/jpeg"))
+        self.assertEqual(self.video_url, "https://www.instagram.com/reel/Dhh7MEFIKrq/")
+        self.assertEqual(self.command[0], "ffmpeg")
+        self.assertFalse(os.path.exists(os.path.dirname(self.command[-1])))  # tijdelijke map is opgeruimd
+
+    def test_mislukt_ophalen_of_ontbrekende_ffmpeg_geeft_geen_beelden(self):
+        with mock.patch.dict(sys.modules, {"yt_dlp": self.fake_ydl(fail=True)}):
+            self.assertEqual(self.bh.video_frames("Dhh7MEFIKrq"), [])
+        self.patch(self.bh.subprocess, "run", mock.MagicMock(side_effect=FileNotFoundError("ffmpeg")))
+        with mock.patch.dict(sys.modules, {"yt_dlp": self.fake_ydl()}):
+            self.assertEqual(self.bh.video_frames("Dhh7MEFIKrq"), [])
+        with mock.patch.dict(sys.modules, {"yt_dlp": None}):  # pakket niet geïnstalleerd
+            self.assertEqual(self.bh.video_frames("Dhh7MEFIKrq"), [])
 
 
 class RecognizeTest(Base):
@@ -425,11 +526,13 @@ class MailTest(Base):
         self.db.create_user("kind", email="kind@example.com", role="user")
         for sender in ("kind@example.com", "vreemde@example.com"):
             self.assertIsNone(self.handle(self.LINK, sender=sender))
-        self.patch(self.em, "is_sender_allowed", lambda sender: False)
-        self.assertIsNone(self.handle(self.LINK))
         self.get.assert_not_called()
         self.post.assert_not_called()
         self.assertEqual(self.wishes(), [])
+
+    def test_beheerder_hoeft_niet_in_de_lijst_met_toegestane_afzenders(self):
+        self.db.set_setting("email_allowed_senders", "iemand-anders@example.com")
+        self.assertEqual(self.handle(self.LINK), 2)
 
     def test_gewone_aanvraag_of_ontbrekende_sleutel_gaat_de_oude_weg(self):
         self.assertIsNone(self.handle("Donna Tartt - De verborgen geschiedenis"))
