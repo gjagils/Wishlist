@@ -636,10 +636,9 @@ def api_wishlist_from_share():
         fields = request.form
     confirm = str(fields.get('confirm') or '').strip().lower() in ('1', 'true', 'ja', 'yes')
 
-    # Vanuit de Opdracht is er geen plankkeuze: neem de eerste plank van de gebruiker
+    # Geen plank tenzij de aanroeper er een noemt: een beheerder heeft alle planken,
+    # dus "de eerste" zou een willekeurige plank van iemand anders zijn.
     shelf_name = (fields.get('shelf_name') or '').strip() or None
-    if not shelf_name and via_token and user.get('allowed_shelves'):
-        shelf_name = user['allowed_shelves'][0]
 
     # Tweede aanroep: de gekozen boeken toevoegen
     chosen = _chosen_books(fields)

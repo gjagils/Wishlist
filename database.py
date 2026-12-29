@@ -12,6 +12,8 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 from contextlib import contextmanager
 
+import textmatch
+
 DB_PATH = os.environ.get("DB_PATH", "/data/wishlist.db")
 
 
@@ -703,13 +705,23 @@ def get_user_by_api_token(token: str) -> Optional[Dict[str, Any]]:
 
 
 def find_wishlist_item(author: str, title: str) -> Optional[Dict[str, Any]]:
-    """Zoek een wens op auteur en titel, zonder op hoofdletters te letten."""
+    """
+    Zoek een wens die hetzelfde boek is: dezelfde titel (zonder op hoofdletters,
+    accenten en leestekens te letten) en minstens één gedeeld woord in de auteur.
+    Zo telt 'Lena Sundström - Verstoten' als hetzelfde boek als
+    'Lena Sundström & Jens Mikkelsen - Verstoten'.
+    """
+    want_title = textmatch.norm(title)
+    want_author = set(textmatch.tokens(author))
     with get_db() as conn:
-        row = conn.execute(
-            "SELECT * FROM wishlist WHERE author = ? COLLATE NOCASE AND title = ? COLLATE NOCASE",
-            (author, title)
-        ).fetchone()
-        return dict(row) if row else None
+        rows = conn.execute("SELECT * FROM wishlist").fetchall()
+    for row in rows:
+        if textmatch.norm(row["title"]) != want_title:
+            continue
+        have_author = set(textmatch.tokens(row["author"]))
+        if want_author & have_author or not want_author or not have_author:
+            return dict(row)
+    return None
 
 
 def delete_user(user_id: int) -> bool:
