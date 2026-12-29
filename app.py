@@ -439,6 +439,17 @@ def _create_wish(author: str, title: str, shelf_name, user_id: int,
     return item_id
 
 
+def _only_shelf(user):
+    """
+    De plank van een gebruiker die er precies één heeft, anders None.
+
+    Wie meer planken heeft (een beheerder heeft ze allemaal) moet zelf kiezen:
+    "de eerste" is dan de plank van iemand anders.
+    """
+    shelves = (user or {}).get('allowed_shelves') or []
+    return shelves[0] if len(shelves) == 1 else None
+
+
 @app.route('/api/wishlist', methods=['POST'])
 @requires_auth
 def api_add_wishlist():
@@ -477,16 +488,14 @@ def api_add_wishlist():
         target_user = db.get_user_by_id(on_behalf_of)
         if target_user:
             target_user_id = target_user['id']
-            # Als admin geen plank kiest, gebruik de eerste plank van de target user
-            if not shelf_name and target_user.get('allowed_shelves'):
-                shelf_name = target_user['allowed_shelves'][0]
+            # Als admin geen plank kiest: de plank van de target user, als die er één heeft
+            if not shelf_name:
+                shelf_name = _only_shelf(target_user)
 
-    # Aanvraag uit het magazijn zonder gekozen plank: de eerste plank van de
-    # gebruiker voor wie het boek is, zodat het ook echt op een plank komt
+    # Aanvraag uit het magazijn zonder gekozen plank: de plank van de gebruiker
+    # voor wie het boek is, zodat het ook echt op een plank komt
     if magazijn_entry and not shelf_name:
-        target = db.get_user_by_id(target_user_id)
-        if target and target.get('allowed_shelves'):
-            shelf_name = target['allowed_shelves'][0]
+        shelf_name = _only_shelf(db.get_user_by_id(target_user_id))
 
     # Valideer plank-toegang voor gewone users
     if user['role'] != 'admin' and shelf_name:

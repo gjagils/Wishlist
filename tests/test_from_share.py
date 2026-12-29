@@ -490,6 +490,45 @@ class EndpointTest(Base):
         self.assertEqual(self.post.call_count, 2)
 
 
+class StandaardPlankTest(Base):
+    """Zonder gekozen plank raadt Wishlist er geen als de gebruiker er meer heeft."""
+
+    def add(self, **body):
+        with self.client.session_transaction() as session:
+            session["username"] = self.admin["username"]
+        return self.client.post("/api/wishlist", json=body)
+
+    def magazijn_book(self):
+        entry = {"id": 7, "title": "Moord op de informateur", "author": "Charl Schwietert", "path": "x.epub"}
+        self.patch(self.db, "magazijn_get", lambda i: entry)
+        import magazijn
+        self.patch(magazijn, "is_configured", lambda: True)
+
+    def test_magazijn_aanvraag_van_beheerder_met_veel_planken_krijgt_geen_plank(self):
+        self.db.update_user(self.admin["id"], allowed_shelves=["Kobo Caroline", "Kobo GJ"])
+        self.magazijn_book()
+        self.assertEqual(self.add(magazijn_id=7).status_code, 201)
+        self.assertIsNone(self.wishes()[0]["shelf_name"])
+
+    def test_magazijn_aanvraag_met_een_plank_krijgt_die_plank(self):
+        self.db.update_user(self.admin["id"], allowed_shelves=["Kobo GJ"])
+        self.magazijn_book()
+        self.add(magazijn_id=7)
+        self.assertEqual(self.wishes()[0]["shelf_name"], "Kobo GJ")
+
+    def test_gekozen_plank_blijft_staan(self):
+        self.db.update_user(self.admin["id"], allowed_shelves=["Kobo Caroline", "Kobo GJ"])
+        self.magazijn_book()
+        self.add(magazijn_id=7, shelf_name="Kobo GJ")
+        self.assertEqual(self.wishes()[0]["shelf_name"], "Kobo GJ")
+
+    def test_namens_gebruiker_met_een_plank(self):
+        other = self.db.create_user("marij", role="user", allowed_shelves=["Kobo van Marijke"])
+        self.add(author="Kim Faber", title="Witte nacht", on_behalf_of=other)
+        item = self.wishes()[0]
+        self.assertEqual((item["user_id"], item["shelf_name"]), (other, "Kobo van Marijke"))
+
+
 class TokenTest(Base):
     def login(self, username):
         with self.client.session_transaction() as session:
