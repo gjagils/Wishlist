@@ -14,6 +14,7 @@ from flask import Flask, request, jsonify, session, redirect, url_for, send_from
 from werkzeug.security import check_password_hash, generate_password_hash
 
 import boekherkenning
+import textmatch
 import database as db
 import calibreweb
 
@@ -648,6 +649,18 @@ def api_wishlist_from_share():
     # Geen plank tenzij de aanroeper er een noemt: een beheerder heeft alle planken,
     # dus "de eerste" zou een willekeurige plank van iemand anders zijn.
     shelf_name = (fields.get('shelf_name') or '').strip() or None
+    if shelf_name:
+        # 'Kobo GJ' of 'GJ' is genoeg; 'Geen plank' is een geldige keuze in de Opdracht
+        if textmatch.norm(shelf_name) in textmatch.NO_SHELF_WORDS:
+            shelf_name = None
+        else:
+            wanted = shelf_name
+            shelf_name = textmatch.resolve_shelf(wanted, user.get('allowed_shelves') or [])
+            if not shelf_name and not via_token:
+                shelf_name = wanted  # de pagina stuurt een naam uit de keuzelijst
+            if not shelf_name:
+                return jsonify({'error': f"Plank '{wanted}' ken ik niet",
+                                'message': f"Plank '{wanted}' ken ik niet. Er is niets toegevoegd."}), 400
 
     # Tweede aanroep: de gekozen boeken toevoegen
     chosen = _chosen_books(fields)

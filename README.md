@@ -228,7 +228,7 @@ Open de app **Opdrachten** op de iPhone, tik op **+** en geef de opdracht de naa
 
 Tip: zet de opdracht vooraan in het deelblad via **Bewerk acties…** onderaan het deelblad.
 
-Wil je dat de boeken uit de Opdracht altijd op dezelfde plank komen, voeg dan in het tweede **Haal inhoud van URL op** (stap 4.3) een extra formulierveld toe: sleutel `shelf_name`, waarde de naam van de plank precies zoals in Wishlist, bijvoorbeeld `Kobo GJ (Openbaar)`. Zonder dat veld komt een boek in de bibliotheek zonder plank.
+**Plank kiezen.** Wil je na het kiezen van de boeken ook de plank kiezen, zet dan tussen stap 4.2 en 4.3 twee acties: **Lijst** met de regels `Kobo GJ` en `Geen plank`, en **Kies uit lijst** met als vraag `Op welke plank?`. Voeg in stap 4.3 een tweede formulierveld toe: sleutel `shelf_name`, waarde **Gekozen onderdeel** van die laatste actie. Een korte naam is genoeg: `Kobo GJ` of `GJ` wordt de plank `Kobo GJ (Openbaar)`, zolang de naam maar bij één plank past. Zonder het veld, of met `Geen plank`, komt een boek zonder plank in de bibliotheek. Een onbekende plank geeft een foutmelding en er wordt niets toegevoegd.
 
 ### Screenshot delen
 
@@ -241,7 +241,7 @@ Maak de screenshot, tik op het voorbeeld linksonder, tik op het deel-icoon en ki
 
 ### Mailen in plaats van de Opdracht
 
-Deel de post vanuit Instagram naar **Mail** en stuur hem naar het Wishlist-adres (`EMAIL_ADDRESS`). Bij de volgende mailcontrole leest Wishlist de post uit en zet **alle** herkende boeken op je wishlist; er is hier geen keuzemoment. Je krijgt één mail terug met wat er is toegevoegd, of met de reden als er niets herkend is. De boeken komen niet op een plank; die kies je daarna per boek op de pagina (klik op het boek).
+Deel de post vanuit Instagram naar **Mail** en stuur hem naar het Wishlist-adres (`EMAIL_ADDRESS`). Bij de volgende mailcontrole leest Wishlist de post uit en zet **alle** herkende boeken op je wishlist; er is hier geen keuzemoment. Je krijgt één mail terug met wat er is toegevoegd, of met de reden als er niets herkend is. Noem je in het onderwerp of de tekst van de mail een plank, bijvoorbeeld `Kobo GJ` of een regel `plank: GJ`, dan komen de boeken op die plank. Zonder plank in de mail komen ze in de bibliotheek zonder plank; die kies je daarna per boek op de pagina (klik op het boek).
 
 Dit werkt alleen als de mail komt van het e-mailadres dat bij een beheerder is ingevuld (Admin → gebruikers); dat adres hoeft niet ook bij de toegestane afzenders te staan. Klopt het adres niet, dan staat in het containerlogboek welk adres de mail had en welke adressen bij beheerders zijn ingevuld. Een Instagram-link van iemand anders wordt niet uitgelezen. Wil je kiezen welke boeken erop komen, gebruik dan de Opdracht of de pagina.
 
@@ -260,7 +260,7 @@ Op de Wishlist-pagina staat onder "Boek aanvragen" hetzelfde: plak de link van d
 | `chosen` | Tweede aanroep: de gekozen regels uit `labels`, één per regel. Deze boeken worden toegevoegd |
 | `books` | Tweede aanroep als JSON: lijst van `{"author": …, "title": …}` |
 | `confirm` | `1` = direct toevoegen, maar alleen als er precies één nieuw boek is herkend |
-| `shelf_name` | Plank waarop het boek komt. Zonder dit veld komt het boek in de bibliotheek, zonder plank |
+| `shelf_name` | Plank waarop het boek komt; een korte naam als `Kobo GJ` of `GJ` mag. Zonder dit veld, of met `Geen plank`, komt het boek in de bibliotheek zonder plank |
 
 De eerste aanroep voegt niets toe. Het antwoord bevat `books` (per boek `author`, `title`, `label`, `on_wishlist` en `in_magazijn`), `labels` (de boeken die nog niet op de wishlist staan, als "Auteur - Titel"), `added`, `skipped` en een `message` om te tonen. Er geldt een grens van 30 herkenningen per uur.
 

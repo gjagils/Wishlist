@@ -24,6 +24,7 @@ import requests
 from typing import List, Tuple, Optional, Dict
 
 import boekherkenning
+import textmatch
 import database as db
 import email_sender
 import worker
@@ -575,9 +576,11 @@ def handle_instagram_mail(subject: str, body: str, from_header: str, sender_emai
               "toe op de Wishlist-pagina.")
         return 0
 
-    # Geen plank: een beheerder heeft alle planken, dus er valt niets zinnigs te raden.
-    # De plank is daarna per boek te kiezen op de pagina.
-    shelf_name = None
+    # Alleen een plank als de mail er een noemt ('plank: GJ' of 'Kobo GJ' in het
+    # onderwerp of de tekst). Een beheerder heeft alle planken, dus raden kan niet.
+    shelf_name = textmatch.shelf_in_text(text, admin.get('allowed_shelves') or [])
+    if shelf_name:
+        print(f"   Plank uit de mail: {shelf_name}")
     added, skipped = [], []
     for book in books:
         label = f"{book['author']} - {book['title']}"
@@ -600,7 +603,8 @@ def handle_instagram_mail(subject: str, body: str, from_header: str, sender_emai
 
     lines = []
     if added:
-        lines.append("Uit de Instagram-post op je wishlist gezet:\n" + "\n".join(f"- {b}" for b in added))
+        where = f", op plank {shelf_name}" if shelf_name else " (zonder plank)"
+        lines.append(f"Uit de Instagram-post op je wishlist gezet{where}:\n" + "\n".join(f"- {b}" for b in added))
     if skipped:
         lines.append("Stond al op je wishlist:\n" + "\n".join(f"- {b}" for b in skipped))
     count = len(added)
