@@ -526,11 +526,13 @@ class MailTest(Base):
         self.db.create_user("kind", email="kind@example.com", role="user")
         for sender in ("kind@example.com", "vreemde@example.com"):
             self.assertIsNone(self.handle(self.LINK, sender=sender))
-        self.patch(self.em, "is_sender_allowed", lambda sender: False)
-        self.assertIsNone(self.handle(self.LINK))
         self.get.assert_not_called()
         self.post.assert_not_called()
         self.assertEqual(self.wishes(), [])
+
+    def test_beheerder_hoeft_niet_in_de_lijst_met_toegestane_afzenders(self):
+        self.db.set_setting("email_allowed_senders", "iemand-anders@example.com")
+        self.assertEqual(self.handle(self.LINK), 2)
 
     def test_gewone_aanvraag_of_ontbrekende_sleutel_gaat_de_oude_weg(self):
         self.assertIsNone(self.handle("Donna Tartt - De verborgen geschiedenis"))

@@ -241,7 +241,7 @@ Maak de screenshot, tik op het voorbeeld linksonder, tik op het deel-icoon en ki
 
 Deel de post vanuit Instagram naar **Mail** en stuur hem naar het Wishlist-adres (`EMAIL_ADDRESS`). Bij de volgende mailcontrole leest Wishlist de post uit en zet **alle** herkende boeken op je wishlist; er is hier geen keuzemoment. Je krijgt één mail terug met wat er is toegevoegd, of met de reden als er niets herkend is.
 
-Dit werkt alleen als de mail komt van het e-mailadres dat bij een beheerder is ingevuld (Admin → gebruikers) en de afzender is toegestaan. Een Instagram-link van iemand anders wordt niet uitgelezen. Wil je kiezen welke boeken erop komen, gebruik dan de Opdracht of de pagina.
+Dit werkt alleen als de mail komt van het e-mailadres dat bij een beheerder is ingevuld (Admin → gebruikers); dat adres hoeft niet ook bij de toegestane afzenders te staan. Klopt het adres niet, dan staat in het containerlogboek welk adres de mail had en welke adressen bij beheerders zijn ingevuld. Een Instagram-link van iemand anders wordt niet uitgelezen. Wil je kiezen welke boeken erop komen, gebruik dan de Opdracht of de pagina.
 
 ### Zonder Opdracht
 

@@ -542,9 +542,13 @@ def handle_instagram_mail(subject: str, body: str, from_header: str, sender_emai
     if not boekherkenning.is_configured():
         print("   ⚠️ Instagram-link gevonden, maar ANTHROPIC_API_KEY is niet gezet")
         return None
-    admin = _admin_for_sender(sender_email) if is_sender_allowed(from_header) else None
+    # Het adres van een beheerder is genoeg: die hoeft niet ook nog in de lijst met
+    # toegestane afzenders te staan.
+    admin = _admin_for_sender(sender_email)
     if not admin:
-        print("   ⚠️ Instagram-link van een afzender die geen beheerder is — niet uitgelezen")
+        known = ", ".join(a['email'] for a in db.get_admin_users() if a.get('email')) or "geen"
+        print(f"   ⚠️ Instagram-link niet uitgelezen: {sender_email} is niet het e-mailadres "
+              f"van een beheerder (bij beheerders ingevuld: {known})")
         return None
 
     def reply(reply_subject: str, reply_body: str) -> None:
