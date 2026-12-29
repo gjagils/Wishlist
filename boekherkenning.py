@@ -117,6 +117,12 @@ def _instagram_url(text: str) -> Optional[urllib.parse.ParseResult]:
     return None
 
 
+def has_instagram_link(text: str) -> bool:
+    """Staat er een link naar een Instagram-post of -reel in deze tekst? Zonder netwerk."""
+    parsed = _instagram_url(text)
+    return bool(parsed and (_shortcode(parsed.path) or "/share/" in parsed.path))
+
+
 def _shortcode(path: str) -> Optional[str]:
     """Code van de post uit /p/…, /reel/…, /reels/…, /tv/… (ook met gebruikersnaam ervoor)."""
     match = re.search(r"(?:^|/)(?:p|reel|reels|tv)/([A-Za-z0-9_-]{5,})", path or "")

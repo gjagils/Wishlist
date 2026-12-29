@@ -392,5 +392,62 @@ class TokenTest(Base):
         self.assertTrue(all("api_token_hash" not in u for u in users))
 
 
+class MailTest(Base):
+    LINK = "Kijk deze post https://www.instagram.com/p/Df4uUvKCF2H/?igsh=abc"
+
+    def setUp(self):
+        super().setUp()
+        import email_monitor
+        self.em = importlib.reload(email_monitor)
+        self.db.update_user(self.admin["id"], email="Beheer@Example.com")
+        self.sent = self.patch(self.em.email_sender, "send_notification", mock.MagicMock())
+        self.calibre = self.patch(self.em.worker, "check_item_in_calibre", mock.MagicMock(return_value=False))
+        self.post.return_value = model_answer([PULIXI, VERMEER])
+
+    def handle(self, body, sender="beheer@example.com", subject=""):
+        return self.em.handle_instagram_mail(subject, body, f"Iemand <{sender}>", sender)
+
+    def test_link_van_de_beheerder_zet_alle_boeken_erop_met_een_antwoordmail(self):
+        self.db.add_wishlist_item("Suzanne Vermeer", "Zomerzon")
+        self.assertEqual(self.handle(self.LINK), 1)
+        item = [i for i in self.wishes() if i["title"] == "De donkere zee"][0]
+        self.assertEqual((item["user_id"], item["shelf_name"], item["added_via"]),
+                         (self.admin["id"], "Gerd-Jan", "instagram"))
+        self.sent.assert_called_once()
+        to, subject, body = self.sent.call_args.args
+        self.assertEqual(to, ["beheer@example.com"])
+        self.assertIn("1 boek toegevoegd", subject)
+        self.assertIn("- Piergiorgio Pulixi - De donkere zee", body)
+        self.assertIn("Stond al op je wishlist:\n- Suzanne Vermeer - Zomerzon", body)
+        self.calibre.assert_called_once()
+
+    def test_andere_afzender_wordt_niet_uitgelezen(self):
+        self.db.create_user("kind", email="kind@example.com", role="user")
+        for sender in ("kind@example.com", "vreemde@example.com"):
+            self.assertIsNone(self.handle(self.LINK, sender=sender))
+        self.patch(self.em, "is_sender_allowed", lambda sender: False)
+        self.assertIsNone(self.handle(self.LINK))
+        self.get.assert_not_called()
+        self.post.assert_not_called()
+        self.assertEqual(self.wishes(), [])
+
+    def test_gewone_aanvraag_of_ontbrekende_sleutel_gaat_de_oude_weg(self):
+        self.assertIsNone(self.handle("Donna Tartt - De verborgen geschiedenis"))
+        self.assertIsNone(self.handle("https://www.instagram.com/awbrunathrillers/"))
+        self.patch(self.bh, "ANTHROPIC_API_KEY", "")
+        self.assertIsNone(self.handle(self.LINK))
+        self.get.assert_not_called()
+
+    def test_niets_herkend_of_post_onleesbaar_geeft_een_antwoordmail(self):
+        self.post.return_value = model_answer([])
+        self.assertEqual(self.handle(self.LINK), 0)
+        self.assertIn("Geen boek herkend", self.sent.call_args.args[1])
+
+        self.page = "<html>Log in</html>"
+        self.assertEqual(self.handle(self.LINK), 0)
+        self.assertIn("niet gelezen", self.sent.call_args.args[1])
+        self.assertEqual(self.wishes(), [])
+
+
 if __name__ == "__main__":
     unittest.main()
