@@ -13,6 +13,7 @@ from functools import wraps
 from flask import Flask, request, jsonify, session, redirect, url_for, send_from_directory, Response
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import boekherkenning
 import database as db
 import calibreweb
 
@@ -254,7 +255,41 @@ def api_me():
         'role': user['role'],
         'email': user['email'],
         'allowed_shelves': user['allowed_shelves'],
+        # Boeken herkennen uit een Instagram-link of screenshot: alleen de beheerder
+        'share_enabled': user['role'] == 'admin' and boekherkenning.is_configured(),
     })
+
+
+# ===== API: PERSOONLIJK TOKEN (voor de iOS-Opdracht) =====
+
+@app.route('/api/me/token', methods=['GET'])
+@requires_auth
+@requires_admin
+def api_get_token():
+    """Of er een token is en sinds wanneer; het token zelf is niet meer op te vragen."""
+    user = get_current_user()
+    return jsonify({
+        'has_token': bool(user.get('api_token_hash')),
+        'created': user.get('api_token_created'),
+    })
+
+
+@app.route('/api/me/token', methods=['POST'])
+@requires_auth
+@requires_admin
+def api_create_token():
+    """Maak een nieuw token. Het wordt één keer getoond; een eerder token vervalt."""
+    user = get_current_user()
+    return jsonify({'token': db.create_api_token(user['id'])}), 201
+
+
+@app.route('/api/me/token', methods=['DELETE'])
+@requires_auth
+@requires_admin
+def api_revoke_token():
+    user = get_current_user()
+    db.revoke_api_token(user['id'])
+    return jsonify({'message': 'Token ingetrokken'})
 
 
 # ===== API: MAGAZIJN =====
@@ -350,6 +385,60 @@ def api_get_wishlist_item(item_id: int):
     return jsonify(item)
 
 
+def _create_wish(author: str, title: str, shelf_name, user_id: int,
+                 added_via: str = 'web', magazijn_entry: dict = None) -> int:
+    """
+    Zet een wens op de wishlist en start direct het zoeken in een achtergrondthread.
+    Raises ValueError als de wens er al op staat.
+    """
+    item_id = db.add_wishlist_item(
+        author=author,
+        title=title,
+        added_via=added_via,
+        shelf_name=shelf_name,
+        user_id=user_id
+    )
+
+    if magazijn_entry:
+        db.set_magazijn_id(item_id, magazijn_entry['id'])
+        db.add_log(item_id, 'info', f"Aangevraagd uit het magazijn: {magazijn_entry['path']}")
+
+    # Direct zoeken in achtergrondthread (volledig traject)
+    def _search_new_item():
+        import time
+        try:
+            from worker import process_item, finalize_import, check_item_in_calibre
+            fresh = db.get_wishlist_item(item_id)
+            if not fresh or fresh['status'] != 'pending':
+                return
+
+            if check_item_in_calibre(fresh):
+                return  # Stond al in Calibre-Web, geen download nodig
+
+            process_item(fresh)
+
+            # Als found: poll Calibre-Web tot eindstatus
+            fresh = db.get_wishlist_item(item_id)
+            if not fresh or fresh['status'] != 'found':
+                return
+            if not calibreweb.is_configured():
+                return
+            for _ in range(40):
+                time.sleep(15)
+                try:
+                    book_id = calibreweb.search_book(fresh['author'], fresh['title'])
+                    if book_id:
+                        finalize_import(fresh, book_id)
+                        return
+                except Exception:
+                    pass
+        except Exception as e:
+            db.add_log(item_id, 'error', f'Auto-zoek fout: {e}')
+
+    threading.Thread(target=_search_new_item, daemon=True).start()
+    return item_id
+
+
 @app.route('/api/wishlist', methods=['POST'])
 @requires_auth
 def api_add_wishlist():
@@ -408,54 +497,10 @@ def api_add_wishlist():
     # dan in de bibliotheek, zonder dat het op een plank wordt gezet.
 
     try:
-        item_id = db.add_wishlist_item(
-            author=author,
-            title=title,
-            added_via=data.get('added_via', 'web'),
-            shelf_name=shelf_name,
-            user_id=target_user_id
-        )
-
-        if magazijn_entry:
-            db.set_magazijn_id(item_id, magazijn_entry['id'])
-            db.add_log(item_id, 'info', f"Aangevraagd uit het magazijn: {magazijn_entry['path']}")
-
+        item_id = _create_wish(author, title, shelf_name, target_user_id,
+                               added_via=data.get('added_via', 'web'),
+                               magazijn_entry=magazijn_entry)
         item = db.get_wishlist_item(item_id)
-
-        # Direct zoeken in achtergrondthread (volledig traject)
-        def _search_new_item():
-            import time
-            try:
-                from worker import process_item, finalize_import, check_item_in_calibre
-                fresh = db.get_wishlist_item(item_id)
-                if not fresh or fresh['status'] != 'pending':
-                    return
-
-                if check_item_in_calibre(fresh):
-                    return  # Stond al in Calibre-Web, geen download nodig
-
-                process_item(fresh)
-
-                # Als found: poll Calibre-Web tot eindstatus
-                fresh = db.get_wishlist_item(item_id)
-                if not fresh or fresh['status'] != 'found':
-                    return
-                if not calibreweb.is_configured():
-                    return
-                for _ in range(40):
-                    time.sleep(15)
-                    try:
-                        book_id = calibreweb.search_book(fresh['author'], fresh['title'])
-                        if book_id:
-                            finalize_import(fresh, book_id)
-                            return
-                    except Exception:
-                        pass
-            except Exception as e:
-                db.add_log(item_id, 'error', f'Auto-zoek fout: {e}')
-
-        thread = threading.Thread(target=_search_new_item, daemon=True)
-        thread.start()
 
         return jsonify({
             'message': 'Item toegevoegd, zoekactie gestart',
@@ -466,6 +511,193 @@ def api_add_wishlist():
         return jsonify({'error': str(e)}), 400
     except Exception as e:
         return jsonify({'error': f'Server fout: {str(e)}'}), 500
+
+
+# ===== API: BOEK UIT EEN GEDEELDE POST =====
+
+SHARE_MAX_PER_HOUR = 30   # herkenningen per gebruiker; elke aanroep kost geld bij de API
+_share_calls = {}
+_share_lock = threading.Lock()
+
+
+def _share_user():
+    """Gebruiker van een persoonlijk token (Authorization: Bearer …) of van de sessie."""
+    auth = request.headers.get('Authorization', '')
+    if auth[:7].lower() == 'bearer ':
+        return db.get_user_by_api_token(auth[7:].strip()), True
+    return get_current_user(), False
+
+
+def _share_allowed(user_id: int) -> bool:
+    """Houd per gebruiker bij hoeveel herkenningen het afgelopen uur zijn gedaan."""
+    import time
+    now = time.time()
+    with _share_lock:
+        calls = [t for t in _share_calls.get(user_id, []) if now - t < 3600]
+        if len(calls) >= SHARE_MAX_PER_HOUR:
+            _share_calls[user_id] = calls
+            return False
+        calls.append(now)
+        _share_calls[user_id] = calls
+        return True
+
+
+def _book_label(book: dict) -> str:
+    return f"{book['author']} - {book['title']}"
+
+
+def _chosen_books(fields):
+    """
+    De gekozen boeken van een tweede aanroep, of None als die er niet bij zitten.
+    'books' is een lijst {author, title}; 'chosen' zijn regels "Auteur - Titel",
+    zoals de Opdracht ze uit 'labels' terugstuurt.
+    """
+    books = fields.get('books')
+    chosen = fields.get('chosen')
+    if books is None and chosen is None:
+        return None
+
+    result = []
+    if isinstance(books, str):
+        try:
+            books = json.loads(books)
+        except ValueError:
+            books = []
+    for book in books if isinstance(books, list) else []:
+        if isinstance(book, dict):
+            result.append((str(book.get('author') or ''), str(book.get('title') or '')))
+
+    lines = chosen if isinstance(chosen, list) else str(chosen or '').splitlines()
+    for line in lines:
+        author, sep, title = str(line).partition(' - ')
+        if sep:
+            result.append((author, title))
+
+    cleaned = []
+    for author, title in result:
+        author, title = author.strip()[:200], title.strip()[:300]
+        if author and title and (author, title) not in cleaned:
+            cleaned.append((author, title))
+    return cleaned[:boekherkenning.MAX_BOOKS]
+
+
+def _add_shared_books(books, shelf_name, user) -> tuple:
+    """Zet de boeken op de wishlist. Returns (toegevoegd, overgeslagen) als labels."""
+    added, skipped = [], []
+    for author, title in books:
+        label = _book_label({'author': author, 'title': title})
+        if db.find_wishlist_item(author, title):
+            skipped.append(label)
+            continue
+        try:
+            _create_wish(author, title, shelf_name, user['id'], added_via='instagram')
+            added.append(label)
+        except ValueError:
+            skipped.append(label)
+    return added, skipped
+
+
+def _added_message(added: list, skipped: list) -> str:
+    parts = []
+    if added:
+        parts.append('Toegevoegd: ' + '; '.join(added) + '.')
+    if skipped:
+        parts.append('Stond al op de wishlist: ' + '; '.join(skipped) + '.')
+    return ' '.join(parts) or 'Niets toegevoegd.'
+
+
+@app.route('/api/wishlist/from-share', methods=['POST'])
+def api_wishlist_from_share():
+    """
+    Boeken uit een gedeelde Instagram-link ('url') of een screenshot ('image').
+
+    Eerste aanroep: geeft de herkende boeken terug en voegt niets toe. Tweede
+    aanroep met 'books' of 'chosen': zet die boeken op de wishlist. Met confirm=1
+    wordt direct toegevoegd, maar alleen als er precies één nieuw boek is herkend.
+    Alleen voor de beheerder, met sessie of persoonlijk token.
+    """
+    user, via_token = _share_user()
+    if not user:
+        return jsonify({'error': 'Authenticatie vereist', 'message': 'Het token klopt niet (meer).'}), 401
+    if user['role'] != 'admin':
+        return jsonify({'error': 'Admin rechten vereist', 'message': 'Alleen de beheerder kan dit.'}), 403
+
+    def fail(message: str, status: int):
+        return jsonify({'error': message, 'message': message}), status
+
+    if not boekherkenning.is_configured():
+        return fail('Boeken herkennen staat uit: er is geen ANTHROPIC_API_KEY ingesteld.', 503)
+
+    if request.is_json:
+        fields = request.get_json(silent=True)
+        if not isinstance(fields, dict):
+            fields = {}
+    else:
+        fields = request.form
+    confirm = str(fields.get('confirm') or '').strip().lower() in ('1', 'true', 'ja', 'yes')
+
+    # Vanuit de Opdracht is er geen plankkeuze: neem de eerste plank van de gebruiker
+    shelf_name = (fields.get('shelf_name') or '').strip() or None
+    if not shelf_name and via_token and user.get('allowed_shelves'):
+        shelf_name = user['allowed_shelves'][0]
+
+    # Tweede aanroep: de gekozen boeken toevoegen
+    chosen = _chosen_books(fields)
+    if chosen is not None:
+        if not chosen:
+            return fail('Geen boeken gekozen.', 400)
+        added, skipped = _add_shared_books(chosen, shelf_name, user)
+        return jsonify({'added': added, 'skipped': skipped,
+                        'message': _added_message(added, skipped)}), 201 if added else 200
+
+    # Eerste aanroep: herkennen
+    upload = request.files.get('image')
+    link = str(fields.get('url') or '').strip()
+    if not upload and not link:
+        return fail('Stuur een Instagram-link (url) of een screenshot (image) mee.', 400)
+    if not _share_allowed(user['id']):
+        return fail('Te veel herkenningen in het afgelopen uur. Probeer het later opnieuw.', 429)
+
+    try:
+        if upload:
+            books = boekherkenning.books_from_image(upload.read(boekherkenning.MAX_IMAGE_BYTES + 1))
+        else:
+            books = boekherkenning.books_from_link(link)
+    except boekherkenning.HerkenFout as e:
+        return fail(str(e), e.status)
+
+    import magazijn
+    use_magazijn = magazijn.is_configured()
+    for book in books:
+        book['label'] = _book_label(book)
+        book['on_wishlist'] = bool(db.find_wishlist_item(book['author'], book['title']))
+        book['in_magazijn'] = bool(use_magazijn and magazijn.find_match(book['author'], book['title']))
+
+    new_books = [b for b in books if not b['on_wishlist']]
+    result = {
+        'books': books,
+        'labels': [b['label'] for b in new_books],   # voor 'Kies uit lijst' in de Opdracht
+        'added': [],
+        'skipped': [],
+    }
+
+    if not books:
+        result['message'] = ('Geen boek herkend in deze afbeelding.' if upload else
+                             'Geen boek herkend in het bijschrift of de beelden van deze post. '
+                             'Staat het boek alleen in de video? Deel dan een screenshot.')
+    elif not new_books:
+        result['message'] = 'Staat al op de wishlist: ' + '; '.join(b['label'] for b in books) + '.'
+    elif confirm and len(new_books) == 1:
+        added, skipped = _add_shared_books(
+            [(new_books[0]['author'], new_books[0]['title'])], shelf_name, user)
+        result.update(added=added, skipped=skipped, labels=[],
+                      message=_added_message(added, skipped))
+    else:
+        count = len(new_books)
+        result['message'] = (f'1 boek herkend: {new_books[0]["label"]}.' if count == 1 else
+                             f'{count} boeken herkend. Kies welke je wilt toevoegen.')
+
+    return jsonify(result), 201 if result['added'] else 200
 
 
 @app.route('/api/wishlist/<int:item_id>', methods=['PUT'])

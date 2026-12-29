@@ -48,6 +48,8 @@ services:
       # === Email monitoring ===
       - EMAIL_ADDRESS=${EMAIL_ADDRESS:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # Model voor boeken herkennen uit een Instagram-post (leeg = standaard)
+      - BOEKHERKENNING_MODEL=${BOEKHERKENNING_MODEL:-}
       - EMAIL_PASSWORD=${EMAIL_PASSWORD:-}
       - EMAIL_IMAP_SERVER=${EMAIL_IMAP_SERVER:-imap.gmail.com}
       - EMAIL_IMAP_PORT=${EMAIL_IMAP_PORT:-993}

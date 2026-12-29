@@ -23,6 +23,7 @@ import re
 import requests
 from typing import List, Tuple, Optional, Dict
 
+import boekherkenning
 import database as db
 import email_sender
 import worker
@@ -444,6 +445,11 @@ def process_email(mail: imaplib.IMAP4_SSL, email_id: bytes) -> int:
         print(f"\n📧 Email van: {from_header}")
         print(f"   Subject: {subject}")
 
+        # Een gedeelde Instagram-post van de beheerder gaat een eigen weg
+        handled = handle_instagram_mail(subject, body, from_header, sender_email)
+        if handled is not None:
+            return handled
+
         # Parse de ruwe aanvraagregels — puur tekst, geen netwerk. Het dure
         # resolven (boeken-API's + AI) gebeurt pas ná de afzendercheck, zodat
         # een niet-toegestane afzender die calls niet kan triggeren.
@@ -511,6 +517,91 @@ def process_email(mail: imaplib.IMAP4_SSL, email_id: bytes) -> int:
         print(f"Fout bij verwerken email: {e}")
 
     return added_count
+
+
+def _admin_for_sender(sender_email: str) -> Optional[dict]:
+    """De beheerder met dit e-mailadres, of None."""
+    for admin in db.get_admin_users():
+        if admin.get('email') and admin['email'].strip().lower() == sender_email:
+            return admin
+    return None
+
+
+def handle_instagram_mail(subject: str, body: str, from_header: str, sender_email: str) -> Optional[int]:
+    """
+    Een gemailde Instagram-link van de beheerder: lees de post uit en zet alle
+    herkende boeken op de wishlist. Per mail is er geen keuzemoment, dus er gaat
+    één samenvattende mail terug in plaats van een bevestiging per boek.
+
+    Returns: aantal toegevoegde boeken, of None als dit geen Instagram-mail van
+    de beheerder is (dan volgt de gewone verwerking).
+    """
+    text = f"{subject}\n{body}"
+    if not boekherkenning.has_instagram_link(text):
+        return None
+    if not boekherkenning.is_configured():
+        print("   ⚠️ Instagram-link gevonden, maar ANTHROPIC_API_KEY is niet gezet")
+        return None
+    admin = _admin_for_sender(sender_email) if is_sender_allowed(from_header) else None
+    if not admin:
+        print("   ⚠️ Instagram-link van een afzender die geen beheerder is — niet uitgelezen")
+        return None
+
+    def reply(reply_subject: str, reply_body: str) -> None:
+        try:
+            email_sender.send_notification(
+                [sender_email], reply_subject,
+                f"{reply_body}\n\nGroetjes,\nBoekjes van Gerd-Jan\nhttps://wishlist.gerdjan.nl")
+        except Exception as e:
+            print(f"   ✗ Fout bij versturen antwoord: {e}")
+
+    print("   Instagram-link van de beheerder: post uitlezen...")
+    try:
+        books = boekherkenning.books_from_link(text)
+    except boekherkenning.HerkenFout as e:
+        print(f"   ✗ {e}")
+        reply("Instagram-post niet gelezen", str(e))
+        return 0
+
+    if not books:
+        print("   Geen boek herkend in de post")
+        reply("Geen boek herkend in de Instagram-post",
+              "In het bijschrift en de beelden van deze post is geen boek herkend. "
+              "Staat het boek alleen in de video? Maak dan een screenshot en voeg die "
+              "toe op de Wishlist-pagina.")
+        return 0
+
+    shelf_name = admin['allowed_shelves'][0] if admin.get('allowed_shelves') else None
+    added, skipped = [], []
+    for book in books:
+        label = f"{book['author']} - {book['title']}"
+        if db.find_wishlist_item(book['author'], book['title']):
+            skipped.append(label)
+            continue
+        try:
+            item_id = db.add_wishlist_item(
+                author=book['author'], title=book['title'], added_via='instagram',
+                shelf_name=shelf_name, user_id=admin['id'])
+        except ValueError:
+            skipped.append(label)
+            continue
+        added.append(label)
+        print(f"   ✓ Toegevoegd: {label}")
+        try:
+            worker.check_item_in_calibre(db.get_wishlist_item(item_id))
+        except Exception as e:
+            print(f"   ✗ Fout bij Calibre-Web check: {e}")
+
+    lines = []
+    if added:
+        lines.append("Uit de Instagram-post op je wishlist gezet:\n" + "\n".join(f"- {b}" for b in added))
+    if skipped:
+        lines.append("Stond al op je wishlist:\n" + "\n".join(f"- {b}" for b in skipped))
+    count = len(added)
+    reply(f"📚 {count} boek{'en' if count != 1 else ''} toegevoegd uit Instagram" if added
+          else "Alles uit de Instagram-post stond al op je wishlist",
+          "\n\n".join(lines))
+    return count
 
 
 _last_check = {'found': 0, 'error': None}

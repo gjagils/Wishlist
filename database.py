@@ -3,7 +3,9 @@
 Database module voor wishlist applicatie.
 SQLite database met wishlist items en logs.
 """
+import hashlib
 import json
+import secrets
 import sqlite3
 import os
 from datetime import datetime
@@ -156,6 +158,15 @@ def init_db() -> None:
         except sqlite3.OperationalError:
             conn.execute("ALTER TABLE wishlist ADD COLUMN magazijn_id INTEGER")
             print("Database migratie: magazijn_id kolom toegevoegd")
+
+        # Migratie: persoonlijk token per gebruiker (voor de iOS-Opdracht).
+        # Alleen de hash wordt bewaard; het token zelf is na het aanmaken niet meer op te vragen.
+        try:
+            conn.execute("SELECT api_token_hash FROM users LIMIT 1")
+        except sqlite3.OperationalError:
+            conn.execute("ALTER TABLE users ADD COLUMN api_token_hash TEXT")
+            conn.execute("ALTER TABLE users ADD COLUMN api_token_created TEXT")
+            print("Database migratie: api_token kolommen toegevoegd")
 
         # Seed admin user als users tabel leeg is
         admin_username = os.environ.get('WEB_USERNAME', 'admin')
@@ -610,6 +621,7 @@ def get_all_users() -> List[Dict[str, Any]]:
         for row in rows:
             user = dict(row)
             user["allowed_shelves"] = json.loads(user["allowed_shelves"]) if user["allowed_shelves"] else []
+            user.pop("api_token_hash", None)  # de hash verlaat de database niet
             users.append(user)
         return users
 
@@ -652,6 +664,54 @@ def update_user_login(username: str) -> None:
         )
 
 
+def hash_api_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def create_api_token(user_id: int) -> str:
+    """Maak een nieuw persoonlijk token; een eerder token van deze gebruiker vervalt."""
+    token = "wl_" + secrets.token_urlsafe(32)
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE users SET api_token_hash = ?, api_token_created = ? WHERE id = ?",
+            (hash_api_token(token), datetime.now().isoformat(), user_id)
+        )
+    return token
+
+
+def revoke_api_token(user_id: int) -> None:
+    with get_db() as conn:
+        conn.execute(
+            "UPDATE users SET api_token_hash = NULL, api_token_created = NULL WHERE id = ?",
+            (user_id,)
+        )
+
+
+def get_user_by_api_token(token: str) -> Optional[Dict[str, Any]]:
+    """Haal de gebruiker bij een persoonlijk token op; None als het token niet bestaat."""
+    if not token:
+        return None
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE api_token_hash = ?", (hash_api_token(token),)
+        ).fetchone()
+        if not row:
+            return None
+        user = dict(row)
+        user["allowed_shelves"] = json.loads(user["allowed_shelves"]) if user["allowed_shelves"] else []
+        return user
+
+
+def find_wishlist_item(author: str, title: str) -> Optional[Dict[str, Any]]:
+    """Zoek een wens op auteur en titel, zonder op hoofdletters te letten."""
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM wishlist WHERE author = ? COLLATE NOCASE AND title = ? COLLATE NOCASE",
+            (author, title)
+        ).fetchone()
+        return dict(row) if row else None
+
+
 def delete_user(user_id: int) -> bool:
     """Verwijder user."""
     with get_db() as conn:
@@ -667,6 +727,7 @@ def get_admin_users() -> List[Dict[str, Any]]:
         for row in rows:
             user = dict(row)
             user["allowed_shelves"] = json.loads(user["allowed_shelves"]) if user["allowed_shelves"] else []
+            user.pop("api_token_hash", None)  # de hash verlaat de database niet
             users.append(user)
         return users
 
