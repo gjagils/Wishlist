@@ -212,6 +212,8 @@ Klik op "Verwijder" bij een item.
 | `SAB_APIKEY` | - | **VERPLICHT** - SABnzbd API key |
 | `SAB_CATEGORY` | books | SABnzbd categorie |
 | `BOEKENPAKKET_QUERY` | boekenpakket | Nieuwe Spotweb-posts met deze term in de titel worden in z'n geheel gedownload (bestaande posts bij de eerste run worden overgeslagen). Leeg = uit |
+| `BOEKENPAKKET_SERIES` | `E-Books::E-Books \d\d-\d+-\d\d\d\d` | Extra reeksen pakketten, gescheiden door `;`, elk als `zoekterm::regex`; de regex moet op de hele titel passen |
+| `MAGAZIJN_ONTDUBBELEN` | 1 | Een nieuw boek in het magazijn dat al in het magazijn of de bibliotheek staat (zelfde titel en auteur) wordt weggegooid. 0 = uit |
 | `BOEKENPAKKET_SAB_CATEGORY` | `SAB_CATEGORY` | SABnzbd categorie voor boekenpakketten |
 | `BOEKENPAKKET_CALIBRE_DELAY` | 3600 | Seconden na een nieuw pakket waarna pending items tegen Calibre-Web worden gecheckt |
 | `MAGAZIJN_DIR` | - | Map waar SABnzbd de boekenpakketten neerzet. Samen met `CALIBRE_IMPORT_DIR` zet dit het magazijn aan: pakketten worden geïndexeerd en een boek gaat pas naar Calibre als iemand erom vraagt |
