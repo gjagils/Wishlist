@@ -67,6 +67,17 @@ class RecenteImportTest(unittest.TestCase):
         book = dict(self.book("Begraaf je verleden", "MISDAAD"), added="")
         self.assertIsNone(self.match([book], item)[0])
 
+    def test_langere_titel_met_echte_auteur_blijft_ongemoeid(self):
+        item = dict(self.item, title="Johan Cruijff", author="Auke Kok")
+        with mock.patch.object(worker.calibreweb, "get_recent_books",
+                               return_value=[self.book("Johan Cruijff: mijn verhaal", "Johan Cruijff")]), \
+             mock.patch.object(worker.calibreweb, "update_book_author") as author, \
+             mock.patch.object(worker.calibreweb, "update_book_title") as title, \
+             mock.patch.object(worker.db, "add_log"):
+            self.assertIsNone(worker.match_recent_import(item))
+        author.assert_not_called()
+        title.assert_not_called()
+
     def test_andere_titel_telt_nooit(self):
         book_id, _ = self.match([self.book("Spel van vuur", "MISDAAD")])
         self.assertIsNone(book_id)

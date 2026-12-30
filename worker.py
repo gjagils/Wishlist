@@ -585,7 +585,10 @@ def match_recent_import(item: dict) -> Optional[int]:
 
         # Auteursveld onbruikbaar: de titel staat er nog eens in, of het boek
         # kwam binnen na onze eigen download van precies deze titel
-        wrong_author = (_title_tokens_present(title, c_title) and
+        # Zonder auteur als houvast moet de titel precies kloppen, niet alleen
+        # voorkomen in een langere titel
+        wrong_author = (bool(_tokens(title)) and
+                        set(_tokens(c_title)) == set(_tokens(title)) and
                         (_title_tokens_present(title, c_author) or
                          _added_after_download(item, book)))
 
