@@ -396,9 +396,28 @@ class EndpointTest(Base):
                          ("Piergiorgio Pulixi", self.admin["id"], None, "instagram"))
         self.assertEqual(self.threads.call_count, 2)  # voor elk boek start het zoeken
 
-    def test_opdracht_kan_een_vaste_plank_meesturen(self):
-        self.share(self.token(), data={"chosen": "Suzanne Vermeer - Zomerzon", "shelf_name": "Kobo GJ (Openbaar)"})
-        self.assertEqual(self.wishes()[0]["shelf_name"], "Kobo GJ (Openbaar)")
+    SHELVES = ["Kobo Caroline (Openbaar)", "Kobo GJ (Openbaar)", "Kobo van Marijke (Openbaar)"]
+
+    def test_opdracht_kan_een_plank_meesturen_ook_met_een_korte_naam(self):
+        self.db.update_user(self.admin["id"], allowed_shelves=self.SHELVES)
+        token = self.token()
+        for given, title in (("Kobo GJ (Openbaar)", "Zomerzon"), ("Kobo GJ", "Winternacht"), ("gj", "Lentebloesem")):
+            resp = self.share(token, data={"chosen": f"Suzanne Vermeer - {title}", "shelf_name": given})
+            self.assertEqual(resp.status_code, 201, given)
+        self.assertEqual({w["shelf_name"] for w in self.wishes()}, {"Kobo GJ (Openbaar)"})
+
+    def test_opdracht_met_geen_plank_of_onbekende_plank(self):
+        self.db.update_user(self.admin["id"], allowed_shelves=self.SHELVES)
+        token = self.token()
+        self.share(token, data={"chosen": "Suzanne Vermeer - Zomerzon", "shelf_name": "Geen plank"})
+        self.assertIsNone(self.wishes()[0]["shelf_name"])
+        resp = self.share(token, data={"chosen": "Suzanne Vermeer - Winternacht", "shelf_name": "Kobo Piet"})
+        self.assertEqual(resp.status_code, 400)
+        self.assertIn("Kobo Piet", resp.get_json()["message"])
+        # 'Kobo' alleen past op meer dan één plank
+        self.assertEqual(self.share(token, data={"chosen": "Suzanne Vermeer - Winternacht",
+                                                 "shelf_name": "Kobo"}).status_code, 400)
+        self.assertEqual(len(self.wishes()), 1)
 
     def test_boek_met_andere_schrijfwijze_van_de_auteurs_staat_er_al_op(self):
         self.db.add_wishlist_item("Lena Sundström", "Verstoten")
@@ -577,6 +596,18 @@ class MailTest(Base):
 
     def handle(self, body, sender="beheer@example.com", subject=""):
         return self.em.handle_instagram_mail(subject, body, f"Iemand <{sender}>", sender)
+
+    def test_plank_in_onderwerp_of_tekst_van_de_mail(self):
+        shelves = ["Kobo Caroline (Openbaar)", "Kobo GJ (Openbaar)"]
+        self.db.update_user(self.admin["id"], allowed_shelves=shelves)
+        self.handle(self.LINK, subject="Kobo GJ")
+        self.assertEqual({w["shelf_name"] for w in self.wishes()}, {"Kobo GJ (Openbaar)"})
+        self.assertIn("op plank Kobo GJ (Openbaar)", self.sent.call_args.args[2])
+        import textmatch
+        self.assertEqual(textmatch.shelf_in_text("plank: gj\n" + self.LINK, shelves), "Kobo GJ (Openbaar)")
+        self.assertEqual(textmatch.shelf_in_text("Fwd: voor caroline\nPlank caroline", shelves), "Kobo Caroline (Openbaar)")
+        self.assertIsNone(textmatch.shelf_in_text("Test 2\n" + self.LINK, shelves))
+        self.assertIsNone(textmatch.shelf_in_text("mijn kobo is stuk", shelves))
 
     def test_link_van_de_beheerder_zet_alle_boeken_erop_met_een_antwoordmail(self):
         self.db.add_wishlist_item("Suzanne Vermeer", "Zomerzon")
