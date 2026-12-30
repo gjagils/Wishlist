@@ -382,7 +382,11 @@ def get_recent_books(limit: int = 10) -> List[Dict]:
     for entry in entries[:limit]:
         book_id, entry_title, entry_author = _parse_opds_entry(entry, ns)
         if book_id is not None:
-            books.append({"book_id": book_id, "title": entry_title, "author": entry_author})
+            # atom:updated is in Calibre-Web het moment van toevoegen (UTC)
+            updated_el = entry.find("atom:updated", ns)
+            added = (updated_el.text or "").strip() if updated_el is not None else ""
+            books.append({"book_id": book_id, "title": entry_title,
+                          "author": entry_author, "added": added})
 
     return books
 
