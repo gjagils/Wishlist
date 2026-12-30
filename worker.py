@@ -8,7 +8,7 @@ import re
 import json
 import time
 import requests
-from datetime import datetime
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 from lxml import etree
 from typing import List, Optional
@@ -526,13 +526,39 @@ def finalize_import(item: dict, book_id: int) -> None:
                    f"Boek geïmporteerd (book_id={book_id}) maar plank toevoegen mislukt: {shelf_name}")
 
 
+def _added_after_download(item: dict, book: dict) -> bool:
+    """
+    True als dit boek in Calibre-Web is toegevoegd nadat wij het item naar
+    SABnzbd stuurden. Alleen voor items die op hun import wachten ('found');
+    zonder bruikbare tijden altijd False.
+    """
+    if item.get('status') != 'found':
+        return False
+    sent, added = item.get('last_search'), book.get('added')
+    if not sent or not added:
+        return False
+    try:
+        sent_at = datetime.fromisoformat(sent)
+        added_at = datetime.fromisoformat(added.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    # last_search is lokale tijd zonder zone; Calibre-Web geeft UTC
+    sent_at = sent_at.astimezone(timezone.utc)
+    if added_at.tzinfo is None:
+        added_at = added_at.replace(tzinfo=timezone.utc)
+    return added_at >= sent_at
+
+
 def match_recent_import(item: dict) -> Optional[int]:
     """
     Fallback voor als search_book() geen match vindt: kijk of het boek
     tussen de meest recent toegevoegde boeken in Calibre-Web zit, ook als de
     metadata bij de import onvolledig/verkeerd is gezet. Herkent:
       - juiste titel maar ontbrekende/'Unknown' auteur,
-      - titel en auteur die per ongeluk omgedraaid in de metadata staan.
+      - titel en auteur die per ongeluk omgedraaid in de metadata staan,
+      - juiste titel met onzin in het auteursveld: de titel nog een keer
+        ("Een waardig einde (2026)"), of iets anders ("MISDAAD") bij een boek
+        dat is toegevoegd nadat wij het naar SABnzbd stuurden.
 
     De titelwoorden moeten wél echt voorkomen (sterke titel-match als anker);
     de auteur wordt getolereerd als dat veld leeg/'Unknown' is. Bij een match
@@ -557,11 +583,25 @@ def match_recent_import(item: dict) -> Optional[int]:
         swapped = (_title_tokens_present(title, c_author) and
                    (_author_tokens_present(author, c_title) or _is_generic(c_title)))
 
-        if not (normal or swapped):
+        # Auteursveld onbruikbaar: de titel staat er nog eens in, of het boek
+        # kwam binnen na onze eigen download van precies deze titel
+        # Zonder auteur als houvast moet de titel precies kloppen, niet alleen
+        # voorkomen in een langere titel
+        wrong_author = (bool(_tokens(title)) and
+                        set(_tokens(c_title)) == set(_tokens(title)) and
+                        (_title_tokens_present(title, c_author) or
+                         _added_after_download(item, book)))
+
+        if not (normal or swapped or wrong_author):
             continue
 
         book_id = book['book_id']
-        orientation = "omgedraaid" if (swapped and not normal) else "normaal"
+        if normal:
+            orientation = "normaal"
+        elif swapped:
+            orientation = "omgedraaid"
+        else:
+            orientation = "auteur fout"
 
         # Metadata corrigeren naar de canonieke wishlist-waarden
         if _norm(c_title) != _norm(title):
