@@ -482,6 +482,34 @@ def process_item(item: dict) -> None:
         db.add_log(item_id, "error", f"Fout: {e}")
 
 
+def safe_author(cleaned: str, current: str) -> Optional[str]:
+    """
+    De opgeschoonde auteur, maar nooit met andere hoofdletters dan Calibre al
+    kent. Calibre-Web ziet 'Stuart MacBride' en 'Stuart Macbride' als dezelfde
+    auteur, hernoemt hem dan voor ál zijn boeken en verplaatst alle mappen; dat
+    liep in de praktijk vast en maakte die boeken onvindbaar. Daarom wint de
+    schrijfwijze die er al staat. None = de auteur beter niet aanraken.
+    """
+    current_parts = [p.strip() for p in current.split(" & ") if p.strip()]
+    result = []
+    for part in [p.strip() for p in cleaned.split(" & ") if p.strip()]:
+        own = [c for c in current_parts if c.lower() == part.lower()]
+        if own:
+            result.append(own[0])
+            continue
+        spellings = calibreweb.author_spellings(part)
+        if spellings is None:
+            return None
+        others = {name: n for name, n in spellings.items() if name != part}
+        if not others:
+            result.append(part)
+        elif part in spellings:
+            return None
+        else:
+            result.append(max(others, key=others.get))
+    return " & ".join(result) or None
+
+
 def tidy_calibre_book(item: dict, book_id: int) -> None:
     """
     Schoon titel en auteur van een net geïmporteerd boek op in Calibre-Web
@@ -498,6 +526,8 @@ def tidy_calibre_book(item: dict, book_id: int) -> None:
         changes = []
         if title and title != current['title'] and calibreweb.update_book_title(book_id, title):
             changes.append(f"titel '{current['title']}' -> '{title}'")
+        if author and author != current['authors']:
+            author = safe_author(author, current['authors'])
         if author and author != current['authors'] and calibreweb.update_book_author(book_id, author):
             changes.append(f"auteur '{current['authors']}' -> '{author}'")
         if changes:
@@ -635,8 +665,14 @@ def match_recent_import(item: dict) -> Optional[int]:
                 db.add_log(item_id, "warning",
                            f"Metadata-titel bijwerken mislukt (book_id={book_id}), "
                            f"controleer Edit-rechten van de Calibre-Web integratie-account")
-        if _norm(c_author) != _norm(author):
-            if not calibreweb.update_book_author(book_id, author):
+        # Nooit een auteur terugschrijven met andere hoofdletters dan Calibre al kent
+        safe = safe_author(author, c_author) if _norm(c_author) != _norm(author) else None
+        if _norm(c_author) != _norm(author) and not safe:
+            db.add_log(item_id, "warning",
+                       f"Auteur niet aangepast (book_id={book_id}): '{author}' staat in Calibre "
+                       f"met andere hoofdletters of was niet op te zoeken")
+        elif safe and safe != c_author:
+            if not calibreweb.update_book_author(book_id, safe):
                 db.add_log(item_id, "warning",
                            f"Metadata-auteur bijwerken mislukt (book_id={book_id}), "
                            f"controleer Edit-rechten van de Calibre-Web integratie-account")

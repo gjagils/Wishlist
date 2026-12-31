@@ -226,9 +226,11 @@ class EpubTest(unittest.TestCase):
 
 
 class NaImportTest(unittest.TestCase):
-    def tidy(self, current):
+    def tidy(self, current, spellings=None):
         item = {"id": 1, "title": "Levenslijn", "author": "Harlan Coben"}
+        lookup = (lambda name: spellings.get(name.lower())) if spellings is not None else (lambda name: {})
         with mock.patch.object(worker.calibreweb, "book_metadata", return_value=current), \
+             mock.patch.object(worker.calibreweb, "author_spellings", side_effect=lookup), \
              mock.patch.object(worker.calibreweb, "update_book_title", return_value=True) as title, \
              mock.patch.object(worker.calibreweb, "update_book_author", return_value=True) as author, \
              mock.patch.object(worker.db, "add_log"):
@@ -248,6 +250,32 @@ class NaImportTest(unittest.TestCase):
     def test_onbruikbare_auteur_wordt_niet_leeggemaakt(self):
         title, author = self.tidy({"title": "Levenslijn", "authors": "MISDAAD"})
         author.assert_not_called()
+
+    def test_bestaande_hoofdletters_van_een_auteur_winnen(self):
+        # 'MacBride, Stuart' wordt 'Stuart MacBride', maar Calibre kent hem al als 'Stuart Macbride'
+        title, author = self.tidy({"title": "Levenslijn", "authors": "MacBride, Stuart"},
+                                  {"stuart macbride": {"Stuart Macbride": 8}})
+        author.assert_called_once_with(42, "Stuart Macbride")
+
+    def test_alleen_andere_hoofdletters_blijft_staan(self):
+        title, author = self.tidy({"title": "Levenslijn", "authors": "DAVID LAGERCRANTZ"},
+                                  {"david lagercrantz": {"DAVID LAGERCRANTZ": 3, "David Lagercrantz": 1}})
+        author.assert_not_called()
+
+    def test_twee_schrijfwijzen_naast_elkaar_blijft_staan(self):
+        title, author = self.tidy({"title": "Levenslijn", "authors": "Lagercrantz, David"},
+                                  {"david lagercrantz": {"DAVID LAGERCRANTZ": 3, "David Lagercrantz": 1}})
+        author.assert_not_called()
+
+    def test_auteur_blijft_staan_als_opzoeken_mislukt(self):
+        title, author = self.tidy({"title": "Levenslijn / druk 1", "authors": "Coben, Harlan"}, {})
+        title.assert_called_once_with(42, "Levenslijn")
+        author.assert_not_called()
+
+    def test_medeauteur_houdt_eigen_schrijfwijze(self):
+        title, author = self.tidy({"title": "Levenslijn", "authors": "Coben, Harlan & STUART MACBRIDE"},
+                                  {"harlan coben": {"Harlan Coben": 40}})
+        author.assert_called_once_with(42, "Harlan Coben & STUART MACBRIDE")
 
     def test_onbekend_boek_doet_niets(self):
         title, author = self.tidy(None)

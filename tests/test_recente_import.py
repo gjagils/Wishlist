@@ -23,8 +23,9 @@ class RecenteImportTest(unittest.TestCase):
         self.item = {"id": 1, "author": "T.M. Payne", "title": "Een waardig einde",
                      "status": "found", "last_search": self.sent.isoformat()}
 
-    def match(self, books, item=None):
+    def match(self, books, item=None, spellings=None):
         with mock.patch.object(worker.calibreweb, "get_recent_books", return_value=books), \
+             mock.patch.object(worker.calibreweb, "author_spellings", return_value=spellings or {}), \
              mock.patch.object(worker.calibreweb, "update_book_author", return_value=True) as author, \
              mock.patch.object(worker.calibreweb, "update_book_title", return_value=True), \
              mock.patch.object(worker.db, "add_log"):
@@ -33,6 +34,12 @@ class RecenteImportTest(unittest.TestCase):
     def book(self, title, author, minutes=10, book_id=7):
         return {"book_id": book_id, "title": title, "author": author,
                 "added": utc(self.sent + timedelta(minutes=minutes))}
+
+    def test_auteur_krijgt_de_hoofdletters_die_calibre_al_kent(self):
+        book_id, author = self.match([self.book("Een waardig einde", "Een waardig einde (2026)")],
+                                     spellings={"T.M. PAYNE": 4})
+        self.assertEqual(book_id, 7)
+        author.assert_called_once_with(7, "T.M. PAYNE")
 
     def test_titel_herhaald_in_auteursveld(self):
         book_id, author = self.match([self.book("Een waardig einde", "Een waardig einde (2026)")])
