@@ -586,6 +586,59 @@ def _edit_book_field(book_id: int, field: str, value: str) -> bool:
         return False
 
 
+def book_metadata(book_id: int, title_hint: str) -> Optional[Dict]:
+    """
+    Titel en álle auteurs van een boek zoals ze nu in Calibre-Web staan
+    (de OPDS-feed geeft alleen de eerste auteur). Zoekt via de boekentabel
+    op `title_hint` en pakt daaruit het boek met dit id.
+
+    Returns: {"title": ..., "authors": "A & B"} of None als het niet lukt.
+    """
+    try:
+        resp = _get_session().get(
+            f"{CALIBREWEB_URL}/ajax/listbooks",
+            params={"offset": 0, "limit": 25, "sort": "id", "order": "desc", "search": title_hint},
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            return None
+        rows = resp.json().get("rows") or []
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
+    for row in rows:
+        if row.get("id") == book_id:
+            # Een komma in een naam ('Coben, Harlan') staat in de tabel als '|'
+            return {"title": row.get("title") or "", "authors": (row.get("authors") or "").replace("|", ",")}
+    return None
+
+
+def author_spellings(name: str) -> Optional[Dict[str, int]]:
+    """
+    Alle schrijfwijzen waarin deze auteur nu in Calibre-Web staat, hoofdletters
+    genegeerd: {"Stuart Macbride": 8}. Leeg als de auteur nog niet voorkomt,
+    None als het opzoeken mislukt.
+    """
+    try:
+        resp = _get_session().get(
+            f"{CALIBREWEB_URL}/ajax/listbooks",
+            params={"offset": 0, "limit": 200, "sort": "id", "order": "desc", "search": name},
+            timeout=15,
+        )
+        if resp.status_code != 200:
+            return None
+        rows = resp.json().get("rows") or []
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
+    found: Dict[str, int] = {}
+    wanted = name.strip().lower()
+    for row in rows:
+        for author in (row.get("authors") or "").replace("|", ",").split(" & "):
+            author = author.strip()
+            if author.lower() == wanted:
+                found[author] = found.get(author, 0) + 1
+    return found
+
+
 def update_book_title(book_id: int, title: str) -> bool:
     """Corrigeer de titel van een boek in Calibre-Web."""
     return _edit_book_field(book_id, "title", title)

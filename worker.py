@@ -17,6 +17,7 @@ import database as db
 import calibreweb
 import email_sender
 import magazijn
+import boekgegevens
 from textmatch import norm as _norm, tokens as _tokens
 
 # Config via environment
@@ -357,7 +358,7 @@ def deliver_from_magazijn(item: dict) -> bool:
     if not entry:
         return False
 
-    if not magazijn.deliver(entry):
+    if not magazijn.deliver(entry, author_hint=item.get('author') or ''):
         db.add_log(item_id, "warning",
                    f"Gevonden in het magazijn, maar kopiëren naar Calibre mislukt: {entry['path']}")
         return False
@@ -481,6 +482,60 @@ def process_item(item: dict) -> None:
         db.add_log(item_id, "error", f"Fout: {e}")
 
 
+def safe_author(cleaned: str, current: str) -> Optional[str]:
+    """
+    De opgeschoonde auteur, maar nooit met andere hoofdletters dan Calibre al
+    kent. Calibre-Web ziet 'Stuart MacBride' en 'Stuart Macbride' als dezelfde
+    auteur, hernoemt hem dan voor ál zijn boeken en verplaatst alle mappen; dat
+    liep in de praktijk vast en maakte die boeken onvindbaar. Daarom wint de
+    schrijfwijze die er al staat. None = de auteur beter niet aanraken.
+    """
+    current_parts = [p.strip() for p in current.split(" & ") if p.strip()]
+    result = []
+    for part in [p.strip() for p in cleaned.split(" & ") if p.strip()]:
+        own = [c for c in current_parts if c.lower() == part.lower()]
+        if own:
+            result.append(own[0])
+            continue
+        spellings = calibreweb.author_spellings(part)
+        if spellings is None:
+            return None
+        others = {name: n for name, n in spellings.items() if name != part}
+        if not others:
+            result.append(part)
+        elif part in spellings:
+            return None
+        else:
+            result.append(max(others, key=others.get))
+    return " & ".join(result) or None
+
+
+def tidy_calibre_book(item: dict, book_id: int) -> None:
+    """
+    Schoon titel en auteur van een net geïmporteerd boek op in Calibre-Web
+    ('Coben, Harlan' -> 'Harlan Coben', 'Nachtboot / druk 3' -> 'Nachtboot').
+    Een download uit SABnzbd komt rechtstreeks bij Calibre binnen, dus dit kan
+    pas na de import. Mislukt het, dan blijft het boek zoals het is.
+    """
+    item_id = item['id']
+    try:
+        current = calibreweb.book_metadata(book_id, item['title'])
+        if not current:
+            return
+        title, author, _, _ = boekgegevens.clean(current['title'], current['authors'])
+        changes = []
+        if title and title != current['title'] and calibreweb.update_book_title(book_id, title):
+            changes.append(f"titel '{current['title']}' -> '{title}'")
+        if author and author != current['authors']:
+            author = safe_author(author, current['authors'])
+        if author and author != current['authors'] and calibreweb.update_book_author(book_id, author):
+            changes.append(f"auteur '{current['authors']}' -> '{author}'")
+        if changes:
+            db.add_log(item_id, "info", "Gegevens in Calibre-Web opgeschoond: " + "; ".join(changes))
+    except Exception as e:
+        db.add_log(item_id, "warning", f"Gegevens opschonen in Calibre-Web mislukt: {e}")
+
+
 def finalize_import(item: dict, book_id: int) -> None:
     """
     Verwerk een bevestigde match in Calibre-Web ('imported').
@@ -496,6 +551,7 @@ def finalize_import(item: dict, book_id: int) -> None:
     db.update_wishlist_status(item_id, "imported", nzb_url=nzb_url)
     db.set_calibre_book_id(item_id, book_id)
     db.add_log(item_id, "info", f"✓ Geïmporteerd in Calibre-Web (book_id={book_id})")
+    tidy_calibre_book(item, book_id)
 
     if not shelf_name:
         db.update_wishlist_status(item_id, "done", nzb_url=nzb_url)
@@ -609,8 +665,14 @@ def match_recent_import(item: dict) -> Optional[int]:
                 db.add_log(item_id, "warning",
                            f"Metadata-titel bijwerken mislukt (book_id={book_id}), "
                            f"controleer Edit-rechten van de Calibre-Web integratie-account")
-        if _norm(c_author) != _norm(author):
-            if not calibreweb.update_book_author(book_id, author):
+        # Nooit een auteur terugschrijven met andere hoofdletters dan Calibre al kent
+        safe = safe_author(author, c_author) if _norm(c_author) != _norm(author) else None
+        if _norm(c_author) != _norm(author) and not safe:
+            db.add_log(item_id, "warning",
+                       f"Auteur niet aangepast (book_id={book_id}): '{author}' staat in Calibre "
+                       f"met andere hoofdletters of was niet op te zoeken")
+        elif safe and safe != c_author:
+            if not calibreweb.update_book_author(book_id, safe):
                 db.add_log(item_id, "warning",
                            f"Metadata-auteur bijwerken mislukt (book_id={book_id}), "
                            f"controleer Edit-rechten van de Calibre-Web integratie-account")
