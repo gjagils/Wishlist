@@ -42,6 +42,10 @@ BOEKENPAKKET_SAB_CATEGORY = os.environ.get("BOEKENPAKKET_SAB_CATEGORY") or SAB_C
 # Na een nieuw pakket: zo lang wachten en dan pending items tegen Calibre-Web checken
 BOEKENPAKKET_CALIBRE_DELAY = int(os.environ.get("BOEKENPAKKET_CALIBRE_DELAY", "3600"))  # 1 uur
 BOEKENPAKKET_SEEN_KEY = "boekenpakket_seen"
+# Een wens die langer dan dit op 'searching' staat, is blijven hangen (de app is
+# midden in de zoekactie herstart) en gaat terug naar 'pending'. Ruim boven de
+# duur van een echte zoekactie: een paar zoekvarianten van elk SPOTWEB_TIMEOUT.
+SEARCH_STALE_SECONDS = int(os.environ.get("SEARCH_STALE_SECONDS", "1800"))
 # Extra reeksen pakketten, gescheiden door ';', elk als 'zoekterm::regex'. De regex
 # moet op de hele titel passen: 'E-Books' alleen zou ook 'Agatha Christie 78 E-books'
 # binnenhalen, 'E-Books 28-012-2026' is de wekelijkse reeks.
@@ -815,6 +819,9 @@ def worker_loop() -> None:
     while True:
         try:
             now = time.time()
+
+            for item_id in db.reset_stale_searches(SEARCH_STALE_SECONDS):
+                print(f"Wens {item_id} stond vast op 'searching', teruggezet op pending")
 
             scan_magazijn()
 
