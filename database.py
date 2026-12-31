@@ -451,6 +451,44 @@ def is_logging_enabled() -> bool:
     return get_setting('logging_enabled', 'true') == 'true'
 
 
+def reset_stale_searches(max_age_seconds: int) -> List[int]:
+    """
+    Zet wensen terug op 'pending' die al te lang op 'searching' staan.
+
+    Een zoekactie zet de wens eerst op 'searching'. Wordt de app in die tijd
+    herstart (bijvoorbeeld door een uitrol), dan blijft die status staan en
+    pakt niemand de wens meer op: de worker zoekt alleen 'pending' wensen.
+    Geeft de id's terug van de wensen die zijn teruggezet.
+    """
+    now = datetime.now()
+    reset = []
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id, last_search FROM wishlist WHERE status = 'searching'"
+        ).fetchall()
+        for row in rows:
+            item_id, last_search = row[0], row[1]
+            try:
+                age = (now - datetime.fromisoformat(last_search)).total_seconds()
+            except (TypeError, ValueError):
+                age = max_age_seconds  # geen bruikbaar tijdstip: niet eeuwig laten hangen
+            if age < max_age_seconds:
+                continue
+            # last_search blijft staan: dat is het tijdstip van de afgebroken zoekactie
+            conn.execute(
+                "UPDATE wishlist SET status = 'pending', error_message = ? "
+                "WHERE id = ? AND status = 'searching'",
+                ("Zoekactie afgebroken, wordt opnieuw geprobeerd", item_id)
+            )
+            conn.execute(
+                "INSERT INTO logs (wishlist_id, level, message) VALUES (?, ?, ?)",
+                (item_id, "warning",
+                 "Zoekactie was afgebroken (herstart?), teruggezet op pending")
+            )
+            reset.append(item_id)
+    return reset
+
+
 def add_log(
     wishlist_id: Optional[int],
     level: str,
