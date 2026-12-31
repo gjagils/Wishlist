@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from unittest import mock
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -117,7 +118,7 @@ def make_epub(path, title, author):
     with zipfile.ZipFile(path, "w") as z:
         z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
         z.writestr("META-INF/container.xml", CONTAINER)
-        z.writestr("OEBPS/content.opf", OPF % (title, author), compress_type=zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/content.opf", OPF % (escape(title), escape(author)), compress_type=zipfile.ZIP_DEFLATED)
         z.writestr("OEBPS/tekst.html", "<html><body>Hoofdstuk 1</body></html>", compress_type=zipfile.ZIP_DEFLATED)
 
 
@@ -181,6 +182,39 @@ class EpubTest(unittest.TestCase):
         self.assertIn(">Neil Richards<", opf)
         self.assertIn('name="calibre:series" content="Cherringham"', opf)
         self.assertIn('name="calibre:series_index" content="15"', opf)
+
+    def test_serie_staat_in_de_naamruimte_van_de_opf(self):
+        self.epub("b.epub", "[Cherringham 15] Een Fatale Val", "Matthew Costello")
+        self.assertTrue(magazijn.deliver({"path": "b.epub", "title": "[Cherringham 15] Een Fatale Val",
+                                          "author": "Matthew Costello"}))
+        copy = os.path.join(self.imports, os.listdir(self.imports)[0])
+        with zipfile.ZipFile(copy) as z:
+            opf = z.read("OEBPS/content.opf").decode()
+        self.assertNotIn('xmlns=""', opf)
+
+    def test_kapotte_opf_gaat_ongewijzigd_mee(self):
+        path = os.path.join(self.magazijn, "half.epub")
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("mimetype", "application/epub+zip")
+            z.writestr("META-INF/container.xml", CONTAINER)
+            z.writestr("OEBPS/content.opf", "<package><metadata><dc:title>Half")
+        with open(path, "rb") as f:
+            original = f.read()
+        self.assertTrue(magazijn.deliver({"path": "half.epub", "title": "Half", "author": "Iemand Anders"}))
+        with open(os.path.join(self.imports, "Iemand Anders - Half.epub"), "rb") as f:
+            self.assertEqual(f.read(), original)
+
+    def test_dubbel_boek_met_druk_in_de_titel_wordt_herkend(self):
+        index = {magazijn.title_key("Levenslijn"): [magazijn.author_keys("Harlan Coben")]}
+        title, author, _, number = bg.clean("Levenslijn / druk 1", "Coben, Harlan")
+        self.assertIsNone(number)
+        self.assertEqual(magazijn._is_duplicate(title, author, index, None), "magazijn")
+
+    def test_genummerde_delen_zijn_geen_dubbelen(self):
+        index = {magazijn.title_key("De Koning"): [magazijn.author_keys("Steven James")]}
+        title, author, _, number = bg.clean("08 - De Koning", "Steven James")
+        self.assertEqual(number, 8)
+        self.assertIsNone(magazijn._is_duplicate(f"{title} deel {number}", author, index, None))
 
     def test_kapot_bestand_gaat_ongewijzigd_mee(self):
         path = os.path.join(self.magazijn, "kapot.epub")

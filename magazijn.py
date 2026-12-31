@@ -206,6 +206,12 @@ def scan(library_lookup=None) -> Dict[str, int]:
                                 author_keys(entry["author"]))
                 # Voor weggooien telt alleen wat in het bestand zelf staat, niet de bestandsnaam
                 meta_title, meta_author = read_epub_metadata(full_path)
+                # De index bevat opgeschoonde titels, dus ook hier opschonen. Een
+                # volgnummer dat daarbij van de titel af gaat blijft meetellen:
+                # '1. X' en '2. X' zijn verschillende boeken.
+                meta_title, meta_author, _, number = boekgegevens.clean(meta_title, meta_author)
+                if number is not None and meta_title:
+                    meta_title = f"{meta_title} deel {number}"
                 where = _is_duplicate(meta_title, meta_author, index, library_lookup)
                 if where:
                     try:
@@ -285,7 +291,8 @@ def write_epub_metadata(source: str, target: str, title: str, author: str,
     bestaat dan niet.
     """
     try:
-        parser = etree.XMLParser(recover=True, resolve_entities=False, no_network=True)
+        # Streng inlezen: een kapotte OPF mag niet half teruggeschreven worden
+        parser = etree.XMLParser(resolve_entities=False, no_network=True)
         with zipfile.ZipFile(source) as src:
             container = etree.fromstring(src.read("META-INF/container.xml"), parser)
             rootfile = container.find(".//c:rootfile", CONTAINER_NS)
@@ -312,9 +319,11 @@ def write_epub_metadata(source: str, target: str, title: str, author: str,
                 for node in metadata.findall("{*}meta"):
                     if node.get("name") in ("calibre:series", "calibre:series_index"):
                         metadata.remove(node)
-                etree.SubElement(metadata, "meta", name="calibre:series", content=series)
+                namespace = etree.QName(metadata).namespace
+                meta_tag = f"{{{namespace}}}meta" if namespace else "meta"
+                etree.SubElement(metadata, meta_tag, name="calibre:series", content=series)
                 if index is not None:
-                    etree.SubElement(metadata, "meta", name="calibre:series_index", content=str(index))
+                    etree.SubElement(metadata, meta_tag, name="calibre:series_index", content=str(index))
 
             new_opf = etree.tostring(opf, xml_declaration=True, encoding="utf-8")
             with zipfile.ZipFile(target, "w") as dst:
