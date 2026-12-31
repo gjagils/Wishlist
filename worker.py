@@ -17,6 +17,7 @@ import database as db
 import calibreweb
 import email_sender
 import magazijn
+import boekgegevens
 from textmatch import norm as _norm, tokens as _tokens
 
 # Config via environment
@@ -357,7 +358,7 @@ def deliver_from_magazijn(item: dict) -> bool:
     if not entry:
         return False
 
-    if not magazijn.deliver(entry):
+    if not magazijn.deliver(entry, author_hint=item.get('author') or ''):
         db.add_log(item_id, "warning",
                    f"Gevonden in het magazijn, maar kopiëren naar Calibre mislukt: {entry['path']}")
         return False
@@ -481,6 +482,30 @@ def process_item(item: dict) -> None:
         db.add_log(item_id, "error", f"Fout: {e}")
 
 
+def tidy_calibre_book(item: dict, book_id: int) -> None:
+    """
+    Schoon titel en auteur van een net geïmporteerd boek op in Calibre-Web
+    ('Coben, Harlan' -> 'Harlan Coben', 'Nachtboot / druk 3' -> 'Nachtboot').
+    Een download uit SABnzbd komt rechtstreeks bij Calibre binnen, dus dit kan
+    pas na de import. Mislukt het, dan blijft het boek zoals het is.
+    """
+    item_id = item['id']
+    try:
+        current = calibreweb.book_metadata(book_id, item['title'])
+        if not current:
+            return
+        title, author, _, _ = boekgegevens.clean(current['title'], current['authors'])
+        changes = []
+        if title and title != current['title'] and calibreweb.update_book_title(book_id, title):
+            changes.append(f"titel '{current['title']}' -> '{title}'")
+        if author and author != current['authors'] and calibreweb.update_book_author(book_id, author):
+            changes.append(f"auteur '{current['authors']}' -> '{author}'")
+        if changes:
+            db.add_log(item_id, "info", "Gegevens in Calibre-Web opgeschoond: " + "; ".join(changes))
+    except Exception as e:
+        db.add_log(item_id, "warning", f"Gegevens opschonen in Calibre-Web mislukt: {e}")
+
+
 def finalize_import(item: dict, book_id: int) -> None:
     """
     Verwerk een bevestigde match in Calibre-Web ('imported').
@@ -496,6 +521,7 @@ def finalize_import(item: dict, book_id: int) -> None:
     db.update_wishlist_status(item_id, "imported", nzb_url=nzb_url)
     db.set_calibre_book_id(item_id, book_id)
     db.add_log(item_id, "info", f"✓ Geïmporteerd in Calibre-Web (book_id={book_id})")
+    tidy_calibre_book(item, book_id)
 
     if not shelf_name:
         db.update_wishlist_status(item_id, "done", nzb_url=nzb_url)

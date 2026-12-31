@@ -17,6 +17,7 @@ from typing import Dict, List, Optional, Tuple
 
 from lxml import etree
 
+import boekgegevens
 import database as db
 from textmatch import STOPWORDS, norm, tokens
 
@@ -89,7 +90,12 @@ def _describe(full_path: str) -> Tuple[str, str]:
         title = name_title
     if norm(author) in GENERIC_AUTHORS:
         author = "" if norm(name_author) in GENERIC_AUTHORS else name_author
-    return title, author
+    # Rommel eruit ('Coben, Harlan', 'MISDAAD', 'Nachtboot / druk 3'); zegt de
+    # metadata niets bruikbaars over de auteur, dan telt de bestandsnaam
+    clean_title, clean_author, _, _ = boekgegevens.clean(title, author)
+    if not clean_author and name_author:
+        clean_author = boekgegevens.clean_author(name_author, clean_title)
+    return clean_title, clean_author
 
 
 # Wat de laatste scan als dubbel heeft weggegooid: [(pad, "magazijn" of "bibliotheek")]
@@ -269,9 +275,68 @@ def full_path(entry: dict) -> Optional[str]:
     return path
 
 
-def deliver(entry: dict) -> bool:
+def write_epub_metadata(source: str, target: str, title: str, author: str,
+                        series: str = "", index: Optional[int] = None) -> bool:
     """
-    Lever een boek aan Calibre: kopieer het naar de importmap.
+    Schrijf een kopie van een epub met titel en auteur(s) vervangen in de
+    metadata. De rest van het bestand blijft byte voor byte gelijk.
+
+    Returns: False als het bestand niet te lezen of te schrijven is; `target`
+    bestaat dan niet.
+    """
+    try:
+        parser = etree.XMLParser(recover=True, resolve_entities=False, no_network=True)
+        with zipfile.ZipFile(source) as src:
+            container = etree.fromstring(src.read("META-INF/container.xml"), parser)
+            rootfile = container.find(".//c:rootfile", CONTAINER_NS)
+            if rootfile is None:
+                return False
+            opf_name = rootfile.get("full-path")
+            opf = etree.fromstring(src.read(opf_name), parser)
+            metadata = opf.find(".//{*}metadata")
+            if metadata is None:
+                return False
+
+            if title:
+                node = metadata.find(f"{DC}title")
+                if node is None:
+                    node = etree.SubElement(metadata, f"{DC}title")
+                node.text = title
+            names = [n.strip() for n in (author or "").split(" & ") if n.strip()]
+            if names:
+                for node in metadata.findall(f"{DC}creator"):
+                    metadata.remove(node)
+                for name in names:
+                    etree.SubElement(metadata, f"{DC}creator").text = name
+            if series:
+                for node in metadata.findall("{*}meta"):
+                    if node.get("name") in ("calibre:series", "calibre:series_index"):
+                        metadata.remove(node)
+                etree.SubElement(metadata, "meta", name="calibre:series", content=series)
+                if index is not None:
+                    etree.SubElement(metadata, "meta", name="calibre:series_index", content=str(index))
+
+            new_opf = etree.tostring(opf, xml_declaration=True, encoding="utf-8")
+            with zipfile.ZipFile(target, "w") as dst:
+                for info in src.infolist():
+                    data = new_opf if info.filename == opf_name else src.read(info.filename)
+                    # 'mimetype' moet onverpakt blijven; de rest houdt zijn eigen compressie
+                    dst.writestr(info, data, compress_type=info.compress_type)
+        return True
+    except Exception:
+        try:
+            os.remove(target)
+        except OSError:
+            pass
+        return False
+
+
+def deliver(entry: dict, author_hint: str = "") -> bool:
+    """
+    Lever een boek aan Calibre: kopieer het naar de importmap, met
+    opgeschoonde titel en auteur in de metadata zodat Calibre het goed inleest.
+    Zegt het bestand niets bruikbaars over de auteur, dan telt `author_hint`
+    (de auteur van de wens waarvoor het boek wordt opgehaald).
 
     Het bestand blijft in het magazijn staan. De kopie krijgt pas op het eind
     de naam '*.epub', zodat Calibre geen half bestand oppakt.
@@ -285,14 +350,20 @@ def deliver(entry: dict) -> bool:
     if not source:
         return False
 
-    label = f"{entry.get('author') or ''} - {entry.get('title') or ''}".strip(" -")
+    title, author, series, index = boekgegevens.clean(entry.get('title') or '', entry.get('author') or '')
+    if not author:
+        author = boekgegevens.clean_author(author_hint)
+
+    label = f"{author} - {title}".strip(" -")
     safe = re.sub(r'[\\/:*?"<>|\x00-\x1f]', " ", label)
     safe = re.sub(r"\s+", " ", safe).strip()[:150] or "boek"
     target = os.path.join(IMPORT_DIR, f"{safe}.epub")
     partial = os.path.join(IMPORT_DIR, f".{safe}.{os.getpid()}.part")
 
     try:
-        shutil.copyfile(source, partial)
+        if not write_epub_metadata(source, partial, title, author, series, index):
+            # Metadata niet aan te passen: het boek gaat dan zoals het is
+            shutil.copyfile(source, partial)
         # Calibre draait onder een andere gebruiker en moet het bestand kunnen
         # lezen en na de import weghalen: zelfde eigenaar als de importmap.
         os.chmod(partial, 0o666)
